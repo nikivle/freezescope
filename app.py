@@ -287,9 +287,8 @@ class Window:
             work[3] - work[1] or app.winfo_screenheight(),
         )
         sw, sh = self.area
-        app.geometry(
-            f"{min(round(1260*self.zoom),sw-28)}x{min(round(835*self.zoom),sh-59)}"
-        )
+        self.origin = work[0], work[1]
+        self.center(app, 1260, 835)
         app.minsize(min(590, sw - 28), min(410, sh - 59))
         app.iconbitmap(str(Path(__file__).with_name("scope.ico")))
         self.theme_path = home / "theme.txt"
@@ -824,6 +823,14 @@ class Window:
             self.diagnosis,
         ][num]()
 
+    def center(self, window, width, height):
+        sw, sh = self.area
+        width = min(round(width * self.zoom), sw - 28)
+        height = min(round(height * self.zoom), sh - 64)
+        x = self.origin[0] + max(0, (sw - width - 16) // 2)
+        y = self.origin[1] + max(0, (sh - height - 40) // 2)
+        window.geometry(f"{width}x{height}+{x}+{y}")
+
     def after_boot(self):
         if not (root.parent / "episodes.db").exists():
             return
@@ -860,9 +867,7 @@ class Window:
         win = self.case_window = tk.Toplevel(self.app, bg=colors.BG)
         win.title("FreezeScope   /   Чёрный ящик")
         sw, sh = self.area
-        win.geometry(
-            f"{min(round(870*self.zoom),sw-30)}x{min(round(740*self.zoom),sh-70)}"
-        )
+        self.center(win, 870, 740)
         win.bind("<Escape>", lambda e: win.destroy())
         bar = pack(box(win, padx=14, pady=12), fill="x")
         pack(label(bar, "Эпизоды", 15, colors.WHITE, True), "left")
@@ -2232,7 +2237,7 @@ class Window:
         win.iconbitmap(str(Path(__file__).with_name("scope.ico")))
         z = self.zoom
         sw, sh = self.area
-        win.geometry(f"{min(round(910*z),sw-30)}x{min(round(790*z),sh-65)}")
+        self.center(win, 910, 790)
         win.minsize(min(round(530 * z), sw - 30), min(round(360 * z), sh - 65))
         win.bind("<Escape>", lambda e: win.destroy())
         head = line(win)

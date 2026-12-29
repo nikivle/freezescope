@@ -261,6 +261,16 @@ def describe(info, anonymous=False):
         )
         action = "Вспомните, уходил ли ПК в сон. Если пришлось выключить питание, проверьте вкладку «Дампы» за это время."
         state = "check"
+    elif info.get("linux"):
+        title = (
+            "Нагрузка в момент задержки"
+            if info["metrics"]
+            else "Мало данных о нагрузке"
+        )
+        reasons.append(
+            "В Linux видны замеры ресурсов и процессы пользователя. Проверка отклика чужих окон недоступна."
+        )
+        action = "Откройте подробности и сравните пики с обычной нагрузкой до задержки. Проверьте раздел «Дампы» за это время."
     elif not any(c[1] and c[2] for c in checks):
         title = "Недостаточно проверок отклика"
         reasons.append(
@@ -324,15 +334,19 @@ def describe(info, anonymous=False):
             )
             value = max(v[i] for v in info["procs"][pick])
             amount = (
-                f"{value:.1f} с процессорного времени за один замер"
-                if not i
-                else f"{value/1024:.1f} ГиБ памяти"
+                f"{value:.1f} % CPU"
+                if not i and info.get("linux")
+                else (
+                    f"{value:.1f} с процессорного времени за один замер"
+                    if not i
+                    else f"{value/1024:.1f} ГиБ памяти"
+                )
             )
             if value > 0:
                 reasons.append(
                     f"Среди записанных процессов наибольшее значение у {pick[1][:50]} — {amount}."
                 )
-    if state == "hang" and not trends:
+    if (state == "hang" or info.get("linux")) and not trends:
         peaks = []
         for key, label in (("CPU", "процессор"), ("RAM", "оперативная память")):
             vals = [v for t, v in info["metrics"].get(key, []) if -10 <= t <= 20]
@@ -383,7 +397,14 @@ def explanation(info, moment=None, anonymous=False, *, include_stamp=True):
     result.extend([("ЧТО ПОПРОБОВАТЬ", "sub"), (action, "body")])
     if not anonymous:
         result.append(
-            ("Подробности содержат графики, список процессов и отчёт без имён.", "hint")
+            (
+                (
+                    "В подробностях доступны лента и показатели процессов. Разбор можно закрепить."
+                    if info.get("linux")
+                    else "Подробности содержат графики, список процессов и отчёт без имён."
+                ),
+                "hint",
+            )
         )
     return result
 

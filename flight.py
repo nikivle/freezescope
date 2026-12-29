@@ -138,7 +138,7 @@ def timeline(info):
         ]
         if peaks:
             rss, name = max(peaks)
-            parts.append(f"{name} {rss:.0f} МиБ")
+            parts.append(f"{name} {rss:.0f} МиБ")
         if not any(within(t) for t in info["pulse"]):
             parts.append("нет контрольных отметок")
         label = "До" if start < 0 else "После"
@@ -146,7 +146,7 @@ def timeline(info):
             label = "Момент"
         stamp = (center + timedelta(seconds=start)).strftime("%H:%M:%S")
         lines.append(
-            f"{stamp}   {label}   {start:+}…{end:+} с   ·   "
+            f"{stamp}   {label}   {start:+}…{end:+} с\n    "
             + ("   /   ".join(parts) if parts else "—")
         )
     return "\n".join(lines)

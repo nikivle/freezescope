@@ -130,6 +130,21 @@ class FlightTests(unittest.TestCase):
             [row[2] for row in f.cases(self.root)], [f.PAUSE, f.PRESSURE, f.HANG]
         )
 
+    def test_linux_report(self):
+        self.sample("diskspace", [1000, 100, 900])
+        self.sample("process", [[1, "editor", 35, 1048576]])
+        self.sample("pulse")
+        info = f.incident.inspect(
+            dict(f.report.index(self.root)),
+            f"FL-{self.session}-{self.now:%Y%m%d-%H}",
+            self.now.minute * 60 + self.now.second,
+        )
+        text = f.render(info, f.MANUAL)
+        self.assertIn("Linux", text)
+        self.assertIn("35.0 %", text)
+        self.assertNotIn("События Windows", text)
+        self.assertNotIn("Время CPU", text)
+
     def test_single_peak(self):
         r = f.Recorder(self.root, self.session)
         r.sample("system", dict(cpu=100), self.now)

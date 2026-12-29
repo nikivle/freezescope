@@ -27,6 +27,7 @@ def inspect(groups, key, at):
     errors = []
     events = {}
     has_events = False
+    linux = False
     # A Windows event may arrive in a later poll. Use occurrence time.
     for delta in (-1, 0, 1):
         try:
@@ -34,6 +35,7 @@ def inspect(groups, key, at):
         except OverflowError:
             continue
         files = groups.get(key[:19] + block.strftime("%Y%m%d-%H"), {})
+        linux = linux or "diskspace" in files or "network" in files
         offset = (block.replace(hour=0) - center).total_seconds()
         for channel in (
             "pulse",
@@ -191,6 +193,7 @@ def inspect(groups, key, at):
             )
     return dict(
         center=center,
+        linux=linux,
         memory_peaks=memory_peaks,
         metrics=dict(metrics),
         checks=checks,
@@ -234,6 +237,9 @@ def summary(info, private=False):
     elif gap > 5:
         headline = "Обнаружена пауза в записи"
         tip = "Сопоставьте паузу со сном ПК, перезапуском сборщика и событиями питания."
+    elif info.get("linux"):
+        headline = "Системная нагрузка в Linux"
+        tip = "Сравните замеры до задержки и после неё. Данные об отклике других окон в Linux недоступны."
     elif not any(c[1] and c[2] for c in checks):
         headline = "Недостаточно данных об отклике"
         tip = "Проверьте границы сеанса и канал контроля записи. При выключении питания последние замеры могут потеряться."
@@ -241,9 +247,10 @@ def summary(info, private=False):
         headline = "В доступных проверках нет тайм-аутов"
         tip = "Короткая задержка могла попасть между замерами. Посмотрите пики и события рядом с выбранным временем."
     emit(headline, "lead")
-    emit(
-        f"Тайм-ауты   ·   окно {len(missed)} из {sum(bool(c[1]) for c in checks)}     /     панель {bar} из {sum(bool(c[2]) for c in checks)}     /     вместе {together}"
-    )
+    if not info.get("linux"):
+        emit(
+            f"Тайм-ауты   ·   окно {len(missed)} из {sum(bool(c[1]) for c in checks)}     /     панель {bar} из {sum(bool(c[2]) for c in checks)}     /     вместе {together}"
+        )
     emit(tip)
     for msg in signals(info):
         emit(msg, "warning")
@@ -311,16 +318,25 @@ def summary(info, private=False):
                     f"Память процесса   ·   {sizes[0]:.1f} → {sizes[-1]:.1f} МиБ    /    пик {max(sizes):.1f} МиБ    /    замеров {len(sizes)}"
                 )
         for i, (title, unit) in enumerate(
-            [("Время CPU", "с"), ("Рабочий набор", "МиБ"), ("Ввод-вывод", "МиБ")]
+            [("Доля CPU", "%"), ("Память", "МиБ")]
+            if info.get("linux")
+            else [("Время CPU", "с"), ("Рабочий набор", "МиБ"), ("Ввод-вывод", "МиБ")]
         ):
             key = max(procs, key=lambda k: max(x[i] for x in procs[k]))
             val = max(x[i] for x in procs[key])
             if val > 0:
                 emit(f"{title}   ·   {val:.1f} {unit}    /    {labels[key]}")
         emit(
-            "Пики среди попавших в выборку процессов. CPU и ввод-вывод указаны за один интервал. Имя по PID приблизительное.",
+            (
+                "Пики среди записанных процессов пользователя. Доля CPU рассчитана по всем ядрам."
+                if info.get("linux")
+                else "Пики среди попавших в выборку процессов. CPU и ввод-вывод указаны за один интервал. Имя по PID приблизительное."
+            ),
             "muted",
         )
+    if info.get("linux"):
+        emit("Совпадение по времени не устанавливает причину сбоя.", "muted")
+        return out
     emit("События Windows", "section")
     if not info["has_events"]:
         emit("Записи канала событий Windows недоступны для этого блока.")
