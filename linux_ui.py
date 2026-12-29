@@ -153,11 +153,14 @@ class Window(Gtk.ApplicationWindow):
             pass
         self.theme.connect("changed", self.set_theme)
         self.set_theme()
-        self.auto = put(
-            page, Gtk.CheckButton(label="Возобновлять запись при входе в Linux")
-        )
-        self.auto.set_active(monitor.unit.is_symlink())
+        row = put(page, box())
+        label(row, "Возобновлять запись при входе в Linux")
+        put(row, box(), True)
+        self.auto = put(row, Gtk.ToggleButton())
+        self.auto.set_size_request(146, -1)
+        self.auto.get_style_context().add_class("autorun")
         self.auto.connect("toggled", self.set_auto)
+        self.sync_auto()
         label(
             page,
             "Для автозапуска сначала включите запись. Закрытие окна не останавливает запись. Остановка отключает автозапуск. Используется пользовательская служба systemd.",
@@ -219,7 +222,22 @@ class Window(Gtk.ApplicationWindow):
                 else ("#f2f5fa", "#18243d", "#ffffff", "#cbd5e5")
             )
             css += f"window, notebook, header {{background:{bg};color:{fg};}} notebook stack, button, entry, textview, text, menu, menuitem {{background:{card};color:{fg};border-color:{line};}} label {{color:{fg};}} tab:checked,button:hover {{background:alpha(#5184ff,0.25);}}"
+            css += """
+                button.autorun:checked {background: #1456ba; border-color: #1456ba;}
+                button.autorun:checked:hover {background: #104693;}
+                button.autorun:checked label {color: white;}
+                selection {background: #1456ba; color: white;}
+            """
         self.css.load_from_data(css.encode())
+
+    def sync_auto(self):
+        active = monitor.unit.is_symlink()
+        self.auto.set_active(active)
+        state = "Включено" if active else "Выключено"
+        self.auto.set_label(state)
+        self.auto.get_accessible().set_name(
+            "Возобновлять запись при входе в Linux. " + state
+        )
 
     def set_auto(self, w):
         on = w.get_active()
@@ -230,15 +248,17 @@ class Window(Gtk.ApplicationWindow):
                 raise OSError("Сначала начните запись")
             monitor.autorun(on)
         except (OSError, subprocess.SubprocessError) as e:
-            w.set_active(monitor.unit.is_symlink())
+            self.sync_auto()
             self.error(e)
+        else:
+            self.sync_auto()
 
     def toggle(self):
         try:
             monitor.toggle()
         except (OSError, subprocess.SubprocessError) as e:
             self.error(e)
-        self.auto.set_active(monitor.unit.is_symlink())
+        self.sync_auto()
         self.tick()
         GLib.timeout_add(1300, lambda: self.reload() if self.get_realized() else False)
 

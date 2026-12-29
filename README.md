@@ -1,6 +1,6 @@
 # FreezeScope
 
-Version 1.8.0 fixes clean DEB installs and improves recovery from damaged recordings.
+In 1.8.1 the Linux startup toggle displays its state even without an SVG loader. Windows functionality is unchanged.
 
 Windows x64 · Debian · Ubuntu · CachyOS. [Installation, platform differences and rollback](PLATFORMS.md). The Windows-specific sections below describe the Tk client.
 
