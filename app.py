@@ -1,6 +1,6 @@
 import sys
 import incident
-import guide
+import guide, flight
 from core import *
 from version import VERSION
 
@@ -432,6 +432,7 @@ class Window:
         self.busy = 0
         self.launch_last = "--last-hang" in sys.argv
         self.page(6)
+        self.app.after(400, self.after_boot)
         self.poll()
         self.tick()
 
@@ -823,6 +824,162 @@ class Window:
             self.diagnosis,
         ][num]()
 
+    def after_boot(self):
+        if not (root.parent / "episodes.db").exists():
+            return
+
+        def work():
+            try:
+                flight.recover(root, running)
+                row = flight.unread(root)
+                if row:
+                    self.app.after(0, lambda: self.episodes(row[0]))
+            except flight.ERRORS:
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def mark_lag(self):
+        try:
+            if not running():
+                raise ValueError("Сначала начните запись.")
+            flight.mark(root)
+            self.episodes()
+        except flight.ERRORS as exc:
+            messagebox.showinfo("Отметить лаг", str(exc))
+
+    def episodes(self, key=None):
+        try:
+            book = flight.Browser(root, key)
+        except flight.ERRORS as exc:
+            messagebox.showerror("Эпизоды", str(exc))
+            return
+        old = getattr(self, "case_window", None)
+        if old and old.winfo_exists():
+            old.destroy()
+        win = self.case_window = tk.Toplevel(self.app, bg=colors.BG)
+        win.title("FreezeScope   /   Чёрный ящик")
+        sw, sh = self.area
+        win.geometry(
+            f"{min(round(870*self.zoom),sw-30)}x{min(round(740*self.zoom),sh-70)}"
+        )
+        win.bind("<Escape>", lambda e: win.destroy())
+        bar = pack(box(win, padx=14, pady=12), fill="x")
+        pack(label(bar, "Эпизоды", 15, colors.WHITE, True), "left")
+        pack(btn(bar, "Закрыть", win.destroy), "right")
+        select = pack(ttk.Combobox(win, state="readonly"), fill="x", padx=14, pady=4)
+        actions = pack(box(win, padx=14, pady=8), fill="x")
+
+        def export():
+            if not book.shared:
+                return
+            f = filedialog.asksaveasfilename(
+                parent=win,
+                defaultextension=".txt",
+                initialfile="FreezeScope-summary.txt",
+            )
+            if f:
+                try:
+                    Path(f).write_text(book.shared, encoding="utf-8-sig")
+                except OSError as e:
+                    messagebox.showerror("Экспорт", str(e), parent=win)
+
+        def pin():
+            try:
+                book.toggle()
+            except flight.ERRORS as e:
+                messagebox.showerror("Эпизоды", str(e), parent=win)
+            else:
+                draw_case()
+
+        toggle = pack(btn(actions, "Закрепить", pin), "left")
+        save = pack(btn(actions, "Сводка без имён", export), "left", padx=8)
+        pack(
+            label(
+                win,
+                "Храним 100 последних разборов и все закреплённые. Имена процессов остаются в локальной базе.",
+                9,
+                colors.DIM,
+                wraplength=460,
+                justify="left",
+            ),
+            anchor="w",
+            padx=14,
+            pady=(0, 8),
+        )
+        text = self.readable(win, 10)
+
+        def draw_case():
+            select.configure(values=book.labels)
+            if book.rows:
+                select.current(book.index)
+            else:
+                select.set("Пока нет эпизодов")
+            toggle.configure(
+                text="Открепить" if book.pinned else "Закрепить",
+                state="normal" if book.key else "disabled",
+            )
+            save.configure(state="normal" if book.shared else "disabled")
+            text.configure(state="normal")
+            text.delete("1.0", "end")
+            for n, s in enumerate(book.body.splitlines()):
+                text.insert(
+                    "end",
+                    s + "\n",
+                    (
+                        "check"
+                        if n == 0
+                        else "sub" if s.isupper() or s.startswith("ЛЕНТА") else "body"
+                    ),
+                )
+            text.configure(state="disabled")
+            text.yview_moveto(0)
+
+        def choose(e):
+            book.select(select.current())
+            draw_case()
+
+        def refresh():
+            try:
+                if book.reload():
+                    draw_case()
+            except flight.ERRORS:
+                pass
+            win.after(2500, refresh)
+
+        select.bind("<<ComboboxSelected>>", choose)
+        draw_case()
+        win.after(2500, refresh)
+
+    def preferences(self, parent):
+        row = pack(box(parent, colors.PANEL), fill="x", pady=6)
+        d, m = flight.current_limits(root)
+
+        def field(name, items, value):
+            pack(label(row, name, 10, colors.DIM), "left", padx=(0, 5))
+            w = pack(
+                ttk.Combobox(row, values=items, width=6, state="readonly"),
+                "left",
+                padx=(0, 12),
+            )
+            w.set(value)
+            return w
+
+        days = field("Дней", flight.DAYS, d)
+        mib = field("МиБ", flight.MIB, m)
+
+        def apply():
+            try:
+                flight.limits(root, (int(days.get()), int(mib.get())))
+            except flight.ERRORS as e:
+                messagebox.showerror("Хранение", str(e))
+            else:
+                save.configure(text="Сохранено")
+
+        save = pack(btn(row, "Применить", apply), "left")
+        for w in [days, mib]:
+            w.bind("<<ComboboxSelected>>", lambda e: save.configure(text="Применить"))
+
     def diagnosis(self):
         self.home_data = None
         self.home_info = None
@@ -856,6 +1013,11 @@ class Window:
             self.guide_title.pack_forget()
             self.guide_note.pack_configure(pady=0)
         self.update_banner()
+        tools = line(self.body)
+        tools.pack_configure(pady=(0, 10))
+        pack(btn(tools, "Отметить лаг", self.mark_lag, colors.MINT), "left")
+        pack(btn(tools, "Эпизоды", self.episodes), "left", padx=8)
+        pack(label(tools, "Ctrl+Shift+F8", 9, colors.DIM), "left")
         if not self.days:
             self.guide_intro()
             return
@@ -1039,7 +1201,9 @@ class Window:
             title = (
                 "Запись идёт в фоне" if active() else "Проверяем, поступают ли данные"
             )
-            note = "После зависания нажмите «Обновить» и выберите время. Закрытие окна не останавливает запись."
+            note = (
+                "После задержки отметьте лаг. Чёрный ящик работает и при закрытом окне."
+            )
         elif self.days:
             title = "Что происходило во время зависания?"
             note = "Выберите время сбоя или найдите последнее зависание автоматически."
@@ -2103,6 +2267,16 @@ class Window:
                     messagebox.showerror("Экспорт", str(exc), parent=win)
 
         pack(btn(foot, "Сводка без имён • TXT", save, colors.MINT, colors.BG), "left")
+
+        def keep():
+            try:
+                flight.keep(root, info)
+                win.destroy()
+                self.episodes()
+            except flight.ERRORS as e:
+                messagebox.showerror("Эпизоды", str(e))
+
+        pack(btn(foot, "Закрепить", keep), "left", padx=6)
         pack(btn(foot, "Закрыть", win.destroy), "right")
         metrics = info["metrics"]
         if metrics:
@@ -2180,6 +2354,7 @@ class Window:
         )
         txt.tag_configure("warning", foreground=colors.GOLD)
         txt.tag_configure("muted", foreground=colors.DIM, font=("Segoe UI", 10))
+        txt.insert("end", flight.timeline(info) + "\n\n")
         for value, style in incident.summary(info):
             txt.insert("end", value + "\n", style)
         txt.configure(state="disabled")
@@ -2869,11 +3044,12 @@ class Window:
         f = pack(box(right, colors.PANEL, padx=19, pady=16), fill="both", expand=True)
         self.setting_rows.append(f)
         pack(label(f, "Хранение на компьютере", 13, colors.WHITE, True), anchor="w")
+        self.preferences(f)
         pack(label(f, str(root), 10, colors.MINT), fill="x", pady=6)
         pack(
             label(
                 f,
-                "До 14 дней или около 1 ГиБ. При нехватке места запись приостанавливается. Внешние архивы открываются только для чтения. Журналы могут содержать имена приложений, пути и сообщения Windows. Не публикуйте их без проверки.",
+                "Старые журналы удаляются по первому из двух лимитов. Закреплённые разборы хранятся отдельно. При нехватке места запись приостанавливается. Внешние архивы открываются только для чтения. Журналы могут содержать имена приложений, пути и сообщения Windows. Не публикуйте их без проверки.",
                 10,
                 colors.DIM,
                 wraplength=640,

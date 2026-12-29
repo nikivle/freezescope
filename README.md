@@ -1,6 +1,8 @@
 # FreezeScope
 
-In 1.8.1 the Linux startup toggle displays its state even without an SVG loader. Windows functionality is unchanged.
+**1.9.0 · Flight recorder** — Start recording once. Mark a slowdown with Ctrl+Shift+F8 or the button on the diagnostics page. Open Episodes to review the minute before and 20 seconds after an incident. The next launch checks interrupted sessions automatically. Pin a report to keep it through log rotation. The local episodes.db file includes process names and timestamps. Keep it private.
+
+Windows registers the shortcut while recording when available. On Linux it works in the main window. To use it globally, assign `freezescope --mark` in your desktop settings. See [retention, detection thresholds and limitations](PLATFORMS.md).
 
 Windows x64 · Debian · Ubuntu · CachyOS. [Installation, platform differences and rollback](PLATFORMS.md). The Windows-specific sections below describe the Tk client.
 
@@ -61,7 +63,7 @@ The baseline is the median from −60 to −10 seconds. Peaks and response check
 - Windows counters and event logs, per-process snapshots, disk latency, network counters and GPU engines. Sampling can miss short events. A hard shutdown may lose recent samples or leave no dump.
 - NVIDIA, AMD and Intel via Windows WDDM. Additional readings depend on the driver and hardware. Tested on an RTX 3070, with synthetic tests for AMD and Intel.
 - Reads available Windows and application dump headers locally. Optional stack analysis requires Microsoft CDB and trusted input. A module named in a dump may simply have reported the error.
-- Logs stay under `%LOCALAPPDATA%\FreezeScope\Logs`. Rotation targets 14 days or about 1 GiB. External archives are read-only. **Keep dumps private.** Redact paths, application names and Windows messages before sharing any report.
+- Logs stay under `%LOCALAPPDATA%\FreezeScope\Logs`. Default rotation targets 14 days or about 1 GiB. External archives are read-only. **Keep dumps private.** Redact paths, application names and Windows messages before sharing any report.
 
 ## Build and test
 

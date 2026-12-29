@@ -30,6 +30,7 @@ def build(folder):
         "usr/lib/freezescope/" + s: Path(s).read_bytes().replace(b"\r\n", b"\n")
         for s in (
             "linux_ui.py",
+            "flight.py",
             "linux_monitor.py",
             "guide.py",
             "incident.py",

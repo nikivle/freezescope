@@ -7,7 +7,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, GLib, Gio
 import linux_monitor as monitor
-import guide, report, incident, dumps
+import guide, report, incident, dumps, flight, threading
 from version import VERSION
 
 
@@ -113,15 +113,19 @@ class Window(Gtk.ApplicationWindow):
         row = put(page, box())
         button(row, "Открыть архив", lambda: self.choose(True))
         button(row, "Свои записи", lambda: self.change(monitor.logs))
+        self.mark_button = button(row, "Отметить лаг", self.mark_lag)
+        self.mark_button.set_tooltip_text("Ctrl+Shift+F8 в окне приложения")
+        self.case_button = button(row, "Эпизоды", self.episodes)
         self.source = label(row)
         self.source.set_ellipsize(2)
-        self.source.set_max_width_chars(32)
+        self.source.set_max_width_chars(20)
         self.event = label(page, "Событие не выбрано", "event")
         self.events = select(page, [])
         self.events.connect("changed", self.pick)
         self.answer = output(page)
         row = put(page, box())
         button(row, "Подробности", self.details)
+        self.keep_button = button(row, "Закрепить", self.keep)
         button(row, "Сохранить сводку без имён", self.export)
         self.days.connect("changed", self.scan)
         self.stats = output(self.page("Показатели"))
@@ -163,13 +167,14 @@ class Window(Gtk.ApplicationWindow):
         self.sync_auto()
         label(
             page,
-            "Для автозапуска сначала включите запись. Закрытие окна не останавливает запись. Остановка отключает автозапуск. Используется пользовательская служба systemd.",
+            "Закрытие окна не останавливает запись. Для автозапуска сначала начните запись. Отметить лаг в окне можно через Ctrl+Shift+F8. Для системного сочетания назначьте команду freezescope --mark.",
         )
         label(page, "Локальные записи", "event")
+        self.preferences(page)
         label(
             page,
             str(monitor.logs)
-            + "\nДо 14 дней или 1 ГиБ. Запись включает имена процессов текущего пользователя. Не публикуйте исходные журналы без проверки.",
+            + "\nУдаляем старые журналы по первому из лимитов. Закреплённые разборы хранятся отдельно. Запись включает имена процессов текущего пользователя. Не публикуйте исходные журналы без проверки.",
         )
         button(
             page,
@@ -184,7 +189,165 @@ class Window(Gtk.ApplicationWindow):
         self.tick()
         timer = GLib.timeout_add_seconds(1, self.tick)
         self.connect("destroy", lambda _: GLib.source_remove(timer))
+        from gi.repository import Gdk
+
+        def shortcut(_, event):
+            mask = Gtk.accelerator_get_default_mod_mask()
+            if event.keyval == Gdk.KEY_F8 and event.state & mask == (
+                Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK
+            ):
+                self.mark_lag()
+                return True
+            return False
+
+        self.connect("key-press-event", shortcut)
         self.show_all()
+        self.after_boot()
+
+    def after_boot(self):
+        def work():
+            try:
+                flight.recover(monitor.logs, monitor.running)
+                row = flight.unread(monitor.logs)
+                if row:
+                    GLib.idle_add(self.episodes, row[0])
+            except flight.ERRORS:
+                pass
+
+        if (monitor.home / "episodes.db").exists():
+            threading.Thread(target=work, daemon=True).start()
+
+    def mark_lag(self):
+        try:
+            if not monitor.running():
+                raise ValueError("Сначала начните запись.")
+            flight.mark(monitor.logs)
+            self.episodes()
+        except flight.ERRORS as e:
+            self.error(e)
+
+    def keep(self):
+        if not self.info:
+            self.error("Выберите событие для сохранения.")
+            return
+        try:
+            flight.keep(monitor.logs, self.info)
+            self.episodes()
+        except flight.ERRORS as e:
+            self.error(e)
+
+    def episodes(self, key=None):
+        if not self.get_realized():
+            return
+        try:
+            book = flight.Browser(monitor.logs, key)
+        except flight.ERRORS as e:
+            self.error(e)
+            return
+        old = getattr(self, "case_window", None)
+        if old:
+            old.destroy()
+        win = self.case_window = Gtk.Window(
+            title="FreezeScope  ·  Эпизоды",
+            transient_for=self,
+            destroy_with_parent=True,
+        )
+        win.set_default_size(810, 600)
+        main = box(True)
+        main.set_border_width(14)
+        win.add(main)
+        bar = put(main, box())
+        label(bar, "Чёрный ящик", "brand")
+        put(bar, box(), True)
+        button(bar, "Закрыть", win.close)
+        choices = select(main, [])
+        row = put(main, box())
+
+        def pin():
+            try:
+                book.toggle()
+            except flight.ERRORS as e:
+                self.error(e)
+            else:
+                show()
+
+        def export():
+            if book.shared:
+                path = self.dialog("Сводка без имён", Gtk.FileChooserAction.SAVE)
+                if path:
+                    try:
+                        path.write_text(book.shared, encoding="utf-8")
+                    except OSError as e:
+                        self.error(e)
+
+        toggle = button(row, "Закрепить", pin)
+        save = button(row, "Сводка без имён", export)
+        label(
+            main,
+            "Храним 100 последних разборов и все закреплённые. Имена процессов остаются в локальной базе.",
+        )
+        body = output(main)
+
+        def paint():
+            toggle.set_label("Открепить" if book.pinned else "Закрепить")
+            toggle.set_sensitive(bool(book.key))
+            save.set_sensitive(bool(book.shared))
+            body(book.body)
+
+        def choose(w):
+            if w.get_active() >= 0 and book.rows:
+                book.select(w.get_active())
+                paint()
+
+        def show():
+            choices.remove_all()
+            for s in book.labels or ["Пока нет эпизодов"]:
+                choices.append_text(s)
+            choices.set_active(book.index)
+            paint()
+
+        def refresh():
+            try:
+                if book.reload():
+                    show()
+            except flight.ERRORS:
+                pass
+            return True
+
+        choices.connect("changed", choose)
+        show()
+        timer = GLib.timeout_add(2500, refresh)
+        win.connect("destroy", lambda *_: GLib.source_remove(timer))
+        win.show_all()
+        win.present()
+
+    def preferences(self, page):
+        row = put(page, box())
+        d, m = flight.current_limits(monitor.logs)
+        label(row, "Хранить, дней")
+        self.days_limit = select(row, list(map(str, flight.DAYS)))
+        self.days_limit.set_active(flight.DAYS.index(d))
+        label(row, "Объём, МиБ")
+        self.size_limit = select(row, list(map(str, flight.MIB)))
+        self.size_limit.set_active(flight.MIB.index(m))
+
+        def apply():
+            try:
+                flight.limits(
+                    monitor.logs,
+                    (
+                        int(self.days_limit.get_active_text()),
+                        int(self.size_limit.get_active_text()),
+                    ),
+                )
+            except flight.ERRORS as e:
+                self.error(e)
+            else:
+                self.apply_limit.set_label("Сохранено")
+
+        self.apply_limit = button(row, "Применить", apply)
+        for w in [self.days_limit, self.size_limit]:
+            w.connect("changed", lambda *_: self.apply_limit.set_label("Применить"))
 
     def page(self, title):
         page = box(True)
@@ -376,7 +539,11 @@ class Window(Gtk.ApplicationWindow):
 
     def details(self):
         if self.info:
-            self.answer("\n".join(t for t, _ in incident.summary(self.info)))
+            self.answer(
+                flight.timeline(self.info)
+                + "\n\n"
+                + "\n".join(t for t, _ in incident.summary(self.info))
+            )
 
     def hour(self, w):
         self.channel.remove_all()
@@ -464,6 +631,15 @@ class Window(Gtk.ApplicationWindow):
 
 
 def main():
+    if sys.argv[1:] == ["--mark"]:
+        try:
+            if not monitor.running():
+                raise ValueError("Сначала начните запись.")
+            flight.mark(monitor.logs)
+            return 0
+        except flight.ERRORS as exc:
+            print(exc, file=sys.stderr)
+            return 1
     app = Gtk.Application(application_id="io.github.nikivle.FreezeScope")
 
     def activate(app):

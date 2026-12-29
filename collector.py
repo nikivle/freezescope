@@ -1,4 +1,7 @@
 from core import *
+import flight
+
+recorder = None
 
 mode = sys.argv[1]
 if mode not in ("run", "collect") or not flag.exists():
@@ -28,6 +31,7 @@ def log(channel, data):
     with path.open("ab", buffering=0) as f:
         f.write(line.encode())
         os.fsync(f.fileno())
+    flight.notify(recorder, channel, data, stamp)
 
 
 def guard():
@@ -103,18 +107,28 @@ k.SetErrorMode(0x8003)
 
 
 def clean():
-    files = sorted(
-        (p.stat().st_mtime, p.stat().st_size, p)
-        for p in root.glob("FL-*_*.jsonl")
-        if p.is_file()
-    )
-    size = sum(x[1] for x in files)
-    for t, n, p in files:
-        if t > time.time() - 14 * 86400 and size < 2**30:
-            break
-        if t < time.time() - 120:
-            p.unlink(missing_ok=True)
-            size -= n
+    try:
+        flight.retain(root)
+    except flight.ERRORS:
+        pass
+
+
+def shortcut():
+    from ctypes import wintypes
+
+    if not u.RegisterHotKey(None, 1, 0x4006, 0x77):
+        log("error", ["Ctrl+Shift+F8", "Недоступно"])
+        return
+    msg = wintypes.MSG()
+    try:
+        while u.GetMessageW(c.byref(msg), None, 0, 0) > 0:
+            if msg.message == 0x312:
+                try:
+                    flight.mark(root)
+                except flight.ERRORS:
+                    pass
+    finally:
+        u.UnregisterHotKey(None, 1)
 
 
 def loop(channel, period, fn):
@@ -517,6 +531,8 @@ for i in range(90):
     if root.is_dir():
         break
     time.sleep(1)
+recorder = flight.start(root, session)
+threading.Thread(target=shortcut, daemon=True).start()
 clean()
 if (Path(os.environ["SystemRoot"]) / "System32" / "nvidia-smi.exe").is_file():
     worker("smi", 0.1, smi)
@@ -544,3 +560,4 @@ finally:
     if gpu and gpu.poll() is None:
         gpu.terminate()
     log("session", dict(state="stop"))
+    flight.shutdown(recorder)

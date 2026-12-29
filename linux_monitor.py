@@ -2,6 +2,7 @@
 
 import datetime as dt
 import fcntl
+import flight
 import json
 import os
 from pathlib import Path
@@ -163,18 +164,10 @@ def gpus():
 
 
 def retain():
-    size = 0
-    snapshots = []
-    for path in logs.glob("FL-*_*.jsonl"):
-        try:
-            if path.is_file() and not path.is_symlink():
-                snapshots.append((path, path.stat()))
-        except FileNotFoundError:
-            continue
-    for p, stat in sorted(snapshots, key=lambda pair: pair[1].st_mtime, reverse=True):
-        size += stat.st_size
-        if time.time() - stat.st_mtime > 14 * 86400 or size > 2**30:
-            p.unlink(missing_ok=True)
+    try:
+        flight.retain(logs)
+    except flight.ERRORS:
+        pass
 
 
 def collect():
@@ -188,13 +181,14 @@ def collect():
         proc = {}
         proc_ticks = prev[0]
         session = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+        recorder = flight.start(logs, session)
         n = 0
         while enabled.exists():
             if n % 60 == 0:
                 retain()
             if shutil.disk_usage(logs).free < 2**30:
                 enabled.unlink(missing_ok=True)
-                return
+                break
             stamp = dt.datetime.now().astimezone()
 
             def record(channel, row):
@@ -207,6 +201,7 @@ def collect():
                     if channel == "pulse":
                         out.flush()
                         os.fsync(out.fileno())
+                flight.notify(recorder, channel, row, stamp)
 
             record("pulse", 1)
             cur = read_cpu()
@@ -231,6 +226,7 @@ def collect():
                     record("network", network)
             n += 1
             time.sleep(1)
+        flight.shutdown(recorder)
 
 
 if __name__ == "__main__":

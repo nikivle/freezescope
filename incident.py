@@ -162,7 +162,21 @@ def inspect(groups, key, at):
         fg, bar = status("foreground"), status("taskbar")
         checks.append((t, fg, bar, str(x["foreground"][0]) if fg else None))
     procs = defaultdict(list)
+    memory_peaks = []
     for t, items in data["process"]:
+        if -60 <= t <= 20 and isinstance(items, list):
+            peak = max(
+                (
+                    (float(row[3]) / 2**20, str(row[1]).replace("\n", " ")[:45])
+                    for row in items
+                    if isinstance(row, list)
+                    and len(row) >= 4
+                    and number(row[3]) is not None
+                ),
+                default=None,
+            )
+            if peak:
+                memory_peaks.append((t, *peak))
         if not -10 <= t <= 20 or not isinstance(items, list):
             continue
         for row in items:
@@ -177,6 +191,7 @@ def inspect(groups, key, at):
             )
     return dict(
         center=center,
+        memory_peaks=memory_peaks,
         metrics=dict(metrics),
         checks=checks,
         procs=dict(procs),
