@@ -8,7 +8,16 @@ from version import VERSION
 def archive(files):
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:xz", format=tarfile.GNU_FORMAT) as t:
+        directories = set()
         for name, data in files.items():
+            for parent in reversed(Path(name).parents):
+                if parent == Path(".") or parent in directories:
+                    continue
+                directories.add(parent)
+                directory = tarfile.TarInfo(parent.as_posix())
+                directory.type = tarfile.DIRTYPE
+                directory.mode = 0o755
+                t.addfile(directory)
             member = tarfile.TarInfo(name)
             member.mode = 0o755 if name.startswith("usr/bin/") else 0o644
             member.size = len(data)

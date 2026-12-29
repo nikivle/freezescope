@@ -33,7 +33,17 @@ class PackageTests(unittest.TestCase):
                 self.assertEqual(
                     set(pac.getnames()), set(data.getnames()) | {".PKGINFO"}
                 )
+                for package in (data, pac):
+                    parents = {Path(".")}
+                    for member in package:
+                        path = Path(member.name)
+                        self.assertIn(path.parent, parents)
+                        if member.isdir():
+                            self.assertEqual(member.mode, 0o755)
+                            parents.add(path)
                 for f in data:
+                    if f.isdir():
+                        continue
                     self.assertTrue(
                         f.isfile() and f.name.startswith("usr/") and ".." not in f.name
                     )

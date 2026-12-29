@@ -1,5 +1,7 @@
 # FreezeScope
 
+В версии 1.8.0 исправлена чистая установка DEB и улучшена обработка повреждённых записей.
+
 Windows x64 · Debian · Ubuntu · CachyOS. [Установка, отличия платформ и откат](PLATFORMS.md). Разделы о Win32 и WDDM ниже относятся к Windows.
 
 [English](README.md) · [MIT](LICENSE) · [История изменений](CHANGELOG.md) · [@nikivle](https://github.com/nikivle)

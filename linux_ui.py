@@ -89,7 +89,9 @@ class Window(Gtk.ApplicationWindow):
         )
         main = box(True)
         main.set_border_width(14)
-        self.add(main)
+        viewport = Gtk.ScrolledWindow()
+        viewport.add(main)
+        self.add(viewport)
         header = put(main, box())
         label(header, "FreezeScope", "brand")
         self.clock = label(header, "", "live")
@@ -250,10 +252,9 @@ class Window(Gtk.ApplicationWindow):
         self.state.set_text(
             "Идёт запись" if live and on else "Нет сигнала" if on else "Выключено"
         )
+        prev, self.prev = self.prev, monitor.read_cpu()
         if self.tabs.get_current_page() == 1:
-            cur = monitor.read_cpu()
-            data = monitor.system(self.prev, cur)
-            self.prev = cur
+            data = monitor.system(prev, self.prev)
             _, procs = monitor.processes({}, 1)
             self.stats(
                 f"Процессор   {data['cpu']} %\nПамять   {(data['total']-data['avail'])/2**30:.1f} из {data['total']/2**30:.1f} ГиБ\n\nПроцессы пользователя по объёму памяти\n\n"

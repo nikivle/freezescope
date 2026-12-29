@@ -164,13 +164,17 @@ def gpus():
 
 def retain():
     size = 0
-    for p in sorted(
-        logs.glob("FL-*_*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True
-    ):
-        stat = p.stat()
+    snapshots = []
+    for path in logs.glob("FL-*_*.jsonl"):
+        try:
+            if path.is_file() and not path.is_symlink():
+                snapshots.append((path, path.stat()))
+        except FileNotFoundError:
+            continue
+    for p, stat in sorted(snapshots, key=lambda pair: pair[1].st_mtime, reverse=True):
         size += stat.st_size
         if time.time() - stat.st_mtime > 14 * 86400 or size > 2**30:
-            p.unlink()
+            p.unlink(missing_ok=True)
 
 
 def collect():
@@ -215,7 +219,16 @@ def collect():
                 record("process", rows)
                 record("gpu", dict(adapters=gpus()))
                 record("diskspace", list(shutil.disk_usage(logs)))
-                record("network", Path("/proc/net/dev").read_text().splitlines()[2:])
+                try:
+                    network = (
+                        Path("/proc/net/dev")
+                        .read_text(errors="replace")
+                        .splitlines()[2:]
+                    )
+                except OSError as exc:
+                    record("error", str(exc))
+                else:
+                    record("network", network)
             n += 1
             time.sleep(1)
 

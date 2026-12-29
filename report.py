@@ -26,7 +26,12 @@ def index(folder):
     groups = defaultdict(dict)
     for p in Path(folder).glob("FL-*.jsonl"):
         m = re.fullmatch(r"(FL-\d{8}-\d{6}-\d{8}-\d\d)_([a-z]+)\.jsonl", p.name)
-        if m:
+        if m and p.is_file():
+            try:
+                dt.datetime.strptime(m[1][3:18], "%Y%m%d-%H%M%S")
+                dt.datetime.strptime(m[1][-11:], "%Y%m%d-%H")
+            except ValueError:
+                continue
             groups[m[1]][m[2]] = p
     return sorted(
         groups.items(), key=lambda item: (item[0][-11:], item[0]), reverse=True
@@ -40,13 +45,23 @@ def title(key):
 def rows(path, errors=None):
     if not path:
         return
-    with path.open("rb") as f:
+    try:
+        stream = path.open("rb")
+    except OSError:
+        if errors is None:
+            raise
+        errors.append(path.name)
+        return
+    with stream as f:
         for line in f:
             try:
-                t, x = json.loads(line)
+                item = json.loads(line)
+                if not isinstance(item, list):
+                    raise ValueError("Expected a sample")
+                t, x = item
                 stamp = dt.datetime.fromisoformat(t)
                 yield stamp.hour * 3600 + stamp.minute * 60 + stamp.second + stamp.microsecond / 1e6, x
-            except (ValueError, TypeError, OverflowError):
+            except (ValueError, TypeError, OverflowError, RecursionError):
                 if errors is not None:
                     errors.append(path.name)
 
@@ -66,6 +81,73 @@ def groups(points, gap):
         yield batch
 
 
+def valid_sample(channel, value):
+    """Check fields used in arithmetic and tuple unpacking before analysis."""
+
+    def numeric(v):
+        return type(v) in (float, int) and -1e100 < v < 1e100
+
+    def items(n):
+        return isinstance(value, list) and all(
+            isinstance(row, list) and len(row) == n for row in value
+        )
+
+    if channel == "process":
+        return isinstance(value, list) and all(
+            isinstance(r, list)
+            and len(r) >= 4
+            and isinstance(r[0], int)
+            and isinstance(r[1], str)
+            and numeric(r[2])
+            and numeric(r[3])
+            for r in value
+        )
+    if channel == "events":
+        return items(6) and all(
+            isinstance(r[0], str)
+            and isinstance(r[1], (int, str))
+            and all(isinstance(r[i], str) for i in (2, 3, 5))
+            for r in value
+        )
+    if channel == "dumps":
+        return items(4)
+    if channel not in ("system", "gpu", "disk", "ui", "perf"):
+        return True
+    if not isinstance(value, dict):
+        return False
+    if channel == "system":
+        return (value.get("cpu") is None or numeric(value["cpu"])) and all(
+            not value.get(k)
+            or (numeric(value[k]) and value[k] >= 1 and numeric(value.get(part)))
+            for k, part in (("total", "avail"), ("limit", "commit"))
+        )
+    if channel == "ui":
+        return all(
+            isinstance(r, list)
+            and len(r) == 3
+            and isinstance(r[0], int)
+            and numeric(r[2])
+            for r in value.values()
+        )
+    if channel == "gpu":
+        adapters = value.get("adapters", [value])
+        return isinstance(adapters, list) and all(isinstance(a, dict) for a in adapters)
+    if channel == "disk":
+        return all(
+            isinstance(d, dict)
+            and all(
+                op + "_time_ms" not in d
+                or (numeric(d[op + "_time_ms"]) and numeric(d.get(op + "_count")))
+                for op in ("read", "write")
+            )
+            for d in value.values()
+        )
+    return all(
+        numeric(v) and ("Avg. Disk sec/" not in k or chr(92) in k)
+        for k, v in value.items()
+    )
+
+
 def analyze(files):
     issues = []
     corrupt = []
@@ -74,7 +156,12 @@ def analyze(files):
     procs = defaultdict(list)
 
     def read(k):
-        return rows(files.get(k), corrupt)
+        path = files.get(k)
+        for t, value in rows(path, corrupt):
+            if valid_sample(k, value):
+                yield t, value
+            else:
+                corrupt.append(path.name)
 
     def add(level, t, name, why, tip):
         issues.append((level, clock(t), name, why, tip))

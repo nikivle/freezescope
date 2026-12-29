@@ -1,5 +1,7 @@
 # FreezeScope
 
+Version 1.8.0 fixes clean DEB installs and improves recovery from damaged recordings.
+
 Windows x64 · Debian · Ubuntu · CachyOS. [Installation, platform differences and rollback](PLATFORMS.md). The Windows-specific sections below describe the Tk client.
 
 [Русский](README.ru.md) · [MIT](LICENSE) · [Changelog](CHANGELOG.md) · [@nikivle](https://github.com/nikivle)
