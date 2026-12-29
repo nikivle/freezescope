@@ -9,6 +9,7 @@ dist/
 *.dmp
 *.log
 *.jsonl
+release-files/
 Logs/
 archive.txt
 debugger.json

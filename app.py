@@ -1,5 +1,8 @@
 import sys
+import incident
+import guide
 from core import *
+from version import VERSION
 
 if (
     __name__ == "__main__"
@@ -18,58 +21,25 @@ from collections import deque
 import queue
 import tkinter.font as tf
 
-BG = "#0d131d"
-SIDE = "#101926"
-PANEL = "#162231"
-EDGE = "#27384b"
-WHITE = "#eef5fc"
-DIM = "#a6b7ca"
-MINT = "#5fe3c2"
-BLUE = "#7facff"
-GOLD = "#ffc375"
-RED = "#ff8f92"
-PINK = "#c2a3ff"
+import skin
+from skin import colors, Card, btn
 
 
-def box(parent, color=BG, **kw):
-    return tk.Frame(parent, bg=color, **kw)
+def box(parent, color=None, **kw):
+    return tk.Frame(parent, bg=color or colors.BG, **kw)
 
 
-def label(parent, text="", size=10, fg=WHITE, bold=False, **kw):
+def label(parent, text="", size=10, fg=None, bold=False, **kw):
     return tk.Label(
         parent,
         text=text,
         bg=parent["bg"],
-        fg=fg,
+        fg=fg or colors.WHITE,
         font=("Segoe UI", size, "bold" if bold else "normal"),
         anchor="w",
         bd=0,
         **kw,
     )
-
-
-def btn(parent, text, action, color=EDGE, fg=WHITE):
-    b = tk.Button(
-        parent,
-        text=text,
-        bg=color,
-        fg=fg,
-        activebackground=BLUE,
-        activeforeground=BG,
-        bd=0,
-        relief="flat",
-        cursor="hand2",
-        font=("Segoe UI", 10, "bold"),
-        command=action,
-        padx=14,
-        pady=8,
-    )
-    b.bind(
-        "<Enter>",
-        lambda e: b.configure(bg="#35495e" if b["fg"] == WHITE else "#a3f4de"),
-    )
-    b.bind("<Leave>", lambda e: b.configure(bg=getattr(b, "base", color)))
-    return b
 
 
 def pack(w, side="top", **kw):
@@ -82,7 +52,11 @@ def line(parent):
 
 
 def tree(parent, cols, height=6):
-    f = pack(box(parent, PANEL), fill="both", expand=True)
+    f = pack(
+        Card(parent) if parent["bg"] == colors.BG else box(parent, colors.PANEL),
+        fill="both",
+        expand=True,
+    )
     t = ttk.Treeview(
         f,
         columns=list(range(len(cols))),
@@ -155,9 +129,18 @@ def tree(parent, cols, height=6):
         side.set(first, last)
 
     t.configure(xscrollcommand=scroll)
-    pack(bar, "right", fill="y")
+
+    def vertical(first, last):
+        if float(first) > 0 or float(last) < 0.9999:
+            if not bar.winfo_manager():
+                bar.pack(side="right", fill="y", before=t)
+        elif bar.winfo_manager():
+            bar.pack_forget()
+        bar.set(first, last)
+
+    t.configure(yscrollcommand=vertical)
     pack(t, fill="both", expand=True)
-    for i, col in enumerate((RED, GOLD, BLUE)):
+    for i, col in enumerate((colors.RED, colors.GOLD, colors.BLUE)):
         t.tag_configure(str(i), foreground=col)
     return t
 
@@ -168,7 +151,7 @@ def draw(c, points, color, top=100, markers=()):
     w = max(c.winfo_width(), 10)
     h = c.winfo_height() - 5
     for tick in (0, 0.5, 1):
-        c.create_line(0, 2 + h * tick, w, 2 + h * tick, fill=EDGE, dash=(2, 4))
+        c.create_line(0, 2 + h * tick, w, 2 + h * tick, fill=colors.EDGE, dash=(2, 4))
     if not points:
         return
     step = max(1, len(points) // max(w, 1))
@@ -180,7 +163,10 @@ def draw(c, points, color, top=100, markers=()):
         )
     if len(coords) >= 4:
         rgb = [
-            round(int(color[j : j + 2], 16) * 0.17 + int(PANEL[j : j + 2], 16) * 0.83)
+            round(
+                int(color[j : j + 2], 16) * 0.17
+                + int(colors.PANEL[j : j + 2], 16) * 0.83
+            )
             for j in (1, 3, 5)
         ]
         c.create_polygon(
@@ -196,7 +182,7 @@ def draw(c, points, color, top=100, markers=()):
             outline="",
         )
     for frac in markers:
-        c.create_line(w * frac, 0, w * frac, h, fill=RED, dash=(3, 2))
+        c.create_line(w * frac, 0, w * frac, h, fill=colors.RED, dash=(3, 2))
 
 
 def fmt(v):
@@ -241,11 +227,53 @@ def describe_record(key, x):
     return json.dumps(x, ensure_ascii=False)
 
 
+def timeline(c, series, start, end, top, color, markers=(), focus=None):
+    """Place samples by timestamp. Leave collection gaps empty."""
+    w = max(c.winfo_width() - 2, 1)
+    h = max(c.winfo_height() - 8, 1)
+
+    def xpos(t):
+        return 1 + w * (t - start) / max(0.001, end - start)
+
+    c.delete("all")
+    for y in (4, 4 + h / 2, h + 4):
+        c.create_line(0, y, w, y, fill=colors.EDGE, dash=(3, 5))
+    parts = []
+    last = None
+    for t, v in series:
+        if t < start or t > end:
+            continue
+        if last is None or t - last > 5:
+            parts.append([])
+        last = t
+        parts[-1].extend((xpos(t), 4 + h * (1 - max(0, min(v / top, 1)))))
+    for coords in parts:
+        if len(coords) > 2:
+            c.create_polygon(
+                coords[0],
+                h + 4,
+                *coords,
+                coords[-2],
+                h + 4,
+                fill=colors.TEAL_FILL if color == colors.MINT else colors.BLUE_FILL,
+            )
+            c.create_line(*coords, fill=color, width=2)
+        else:
+            x, y = coords
+            c.create_oval(x - 2, y - 2, x + 2, y + 2, fill=color, outline="")
+    for t in markers:
+        if start <= t <= end:
+            c.create_line(
+                xpos(t), 0, xpos(t), h + 7, fill=colors.RED, dash=(3, 2), width=4
+            )
+    if focus is not None and start <= focus <= end:
+        c.create_line(xpos(focus), 0, xpos(focus), h + 7, fill=colors.GOLD, width=2)
+
+
 class Window:
     def __init__(self, app):
         self.app = app
         app.title("FreezeScope   /   Диагностика Windows")
-        app.configure(bg=BG)
         import tkinter.font as fonts
 
         self.zoom = max(
@@ -260,79 +288,23 @@ class Window:
         )
         sw, sh = self.area
         app.geometry(
-            f"{min(round(1190*self.zoom),sw-28)}x{min(round(795*self.zoom),sh-59)}"
+            f"{min(round(1260*self.zoom),sw-28)}x{min(round(835*self.zoom),sh-59)}"
         )
         app.minsize(min(590, sw - 28), min(410, sh - 59))
         app.iconbitmap(str(Path(__file__).with_name("scope.ico")))
-        style = ttk.Style()
-        style.theme_use("clam")
-        style.configure(
-            "Treeview",
-            fieldbackground=PANEL,
-            background=PANEL,
-            foreground=WHITE,
-            borderwidth=0,
-            rowheight=round(32 * self.zoom),
-            font=("Segoe UI", 10),
-            bordercolor=PANEL,
+        self.theme_path = home / "theme.txt"
+        self.theme_mode = skin.read_mode(self.theme_path)
+        self.theme = skin.resolve(self.theme_mode)
+        skin.apply_theme(app, self.theme, self.zoom)
+        app.bind(
+            "<Map>",
+            lambda e: (
+                skin.titlebar(e.widget)
+                if isinstance(e.widget, (tk.Tk, tk.Toplevel))
+                else None
+            ),
+            add="+",
         )
-        style.configure(
-            "Treeview.Heading",
-            background=EDGE,
-            foreground=DIM,
-            font=("Segoe UI", 9, "bold"),
-            relief="flat",
-            borderwidth=0,
-            padding=5,
-        )
-        style.map(
-            "Treeview",
-            background=[("selected", "#21483f")],
-            foreground=[("selected", MINT)],
-        )
-        style.configure(
-            "Vertical.TScrollbar",
-            troughcolor=SIDE,
-            background=EDGE,
-            arrowcolor=DIM,
-            borderwidth=0,
-        )
-        style.configure(
-            "Horizontal.TScrollbar",
-            troughcolor=SIDE,
-            background=EDGE,
-            arrowcolor=DIM,
-            bordercolor=SIDE,
-            lightcolor=EDGE,
-            darkcolor=EDGE,
-        )
-        style.configure(
-            "Vertical.TScrollbar", bordercolor=SIDE, lightcolor=EDGE, darkcolor=EDGE
-        )
-        style.configure("Treeview", lightcolor=PANEL, darkcolor=PANEL, relief="flat")
-        style.configure(
-            "Treeview.Heading", bordercolor=EDGE, lightcolor=EDGE, darkcolor=EDGE
-        )
-        style.map("Treeview.Heading", background=[("active", "#304961")])
-        style.map("TScrollbar", background=[("active", "#415a76")])
-        style.configure(
-            "TCombobox",
-            bordercolor=EDGE,
-            lightcolor=EDGE,
-            darkcolor=EDGE,
-            padding=5,
-            fieldbackground=EDGE,
-            foreground=WHITE,
-            background=EDGE,
-            arrowcolor=MINT,
-        )
-        style.map(
-            "TCombobox",
-            fieldbackground=[("readonly", EDGE)],
-            foreground=[("readonly", WHITE)],
-        )
-        app.option_add("*TCombobox*Listbox.background", PANEL)
-        app.option_add("*TCombobox*Listbox.foreground", WHITE)
         self.folder = root
         self.archive = home / "archive.txt"
         if self.archive.exists():
@@ -346,81 +318,84 @@ class Window:
         self.scanid = 0
         self.history = [deque(maxlen=60) for _ in range(4)]
         self.nav = []
-        rail = pack(box(app, SIDE, width=round(214 * self.zoom)), "left", fill="y")
+        rail = pack(
+            box(app, colors.SIDE, width=round(223 * self.zoom)), "left", fill="y"
+        )
         rail.pack_propagate(False)
-        logo = pack(
-            tk.Canvas(
-                rail,
-                height=round(72 * self.zoom),
-                width=round(198 * self.zoom),
-                bg=SIDE,
-                highlightthickness=0,
-            )
-        )
-        logo.create_line(
-            16, 39, 23, 39, 27, 28, 33, 49, 38, 35, 42, 39, 48, 39, fill=MINT, width=3
-        )
-        logo.create_text(
-            55,
-            38,
-            text="FreezeScope",
-            fill=WHITE,
-            font=("Segoe UI", 15, "bold"),
-            anchor="w",
-        )
-        pack(
-            label(rail, "РАБОЧАЯ ОБЛАСТЬ", 8, DIM, True),
-            padx=17,
-            anchor="w",
-            pady=(17, 9),
-        )
-        logo.scale("all", 0, 0, self.zoom, self.zoom)
-        for i, text in enumerate(
-            ("Обзор", "Архив и анализ", "Журналы", "Настройки", "Видеокарты", "Дампы")
-        ):
-            b = btn(
-                rail, "0" + str(i + 1) + "     " + text, lambda i=i: self.page(i), SIDE
-            )
-            b.config(anchor="w")
-            pack(b, fill="x", padx=9, pady=3)
+        skin.logo(rail, self.zoom)
+        self.pages = {
+            6: "Диагностика",
+            0: "Показатели",
+            1: "Архив и анализ",
+            2: "Журналы",
+            4: "Видеокарты",
+            5: "Дампы",
+            3: "Настройки",
+        }
+        self.order = list(self.pages)
+        for pos, (i, text) in enumerate(self.pages.items()):
+            if pos in (0, 3, 6):
+                title = {0: "ОБЗОР", 3: "ИНСТРУМЕНТЫ", 6: "ПРИЛОЖЕНИЕ"}[pos]
+                pack(
+                    label(rail, title, 8, "#92a2c2", True),
+                    anchor="w",
+                    padx=24,
+                    pady=(8 if pos == 0 else 17, 6),
+                )
+            glyph = (
+                "\ue9d9",
+                "\ue9f9",
+                "\ue81c",
+                "\ue8fd",
+                "\ue7f4",
+                "\ue7ba",
+                "\ue713",
+            )[pos]
+            b = skin.Nav(rail, text, glyph, lambda i=i: self.page(i), self.zoom)
+            pack(b, fill="x", padx=11, pady=2)
             self.nav.append(b)
         pack(
-            label(rail, "v1.2.0    /    Windows x64", 9, DIM),
+            label(rail, f"FreezeScope  {VERSION}", 9, "#9fb0ce"),
             "bottom",
-            padx=16,
-            pady=19,
+            padx=22,
+            pady=(6, 18),
             anchor="w",
         )
         pack(
-            label(rail, "●   Данные на этом ПК", 9, MINT), "bottom", padx=16, anchor="w"
+            label(rail, "●   Локальные данные", 9, "#8ce0ca"),
+            "bottom",
+            padx=22,
+            anchor="w",
         )
         main = pack(box(app), fill="both", expand=True, padx=23, pady=18)
         top = line(main)
-        self.heading = pack(label(top, "", 18, WHITE, True), "left")
-        self.switch = pack(btn(top, "Начать запись", self.toggle, MINT, BG), "right")
-        self.status = pack(label(top, "", 10, DIM), "right", padx=14)
-        pack(box(main, EDGE, height=1), fill="x", pady=15)
+        self.heading = pack(label(top, "", 20, colors.WHITE, True), "left")
+        self.switch = pack(
+            btn(top, "Начать запись", self.toggle, colors.MINT, colors.BG), "right"
+        )
+        self.status = pack(label(top, "", 10, colors.DIM), "right", padx=14)
+        self.help_button = pack(btn(top, "Как читать?", self.explain_page), "right")
+        app.bind("<F1>", lambda e: self.explain_page())
+        pack(box(main, colors.BG, height=1), fill="x", pady=8)
         self.rail = rail
         self.main = main
         self.top = top
+        self.now_label = label(main, "", 11, colors.MINT, True)
+        self.clock_inline = None
+        self.update_clock()
         self.menu = ttk.Combobox(
             main,
             state="readonly",
-            values=[
-                "Обзор",
-                "Архив и анализ",
-                "Журналы",
-                "Настройки",
-                "Видеокарты",
-                "Дампы",
-            ],
+            values=list(self.pages.values()),
             font=("Segoe UI", 11),
         )
-        self.menu.bind("<<ComboboxSelected>>", lambda e: self.page(self.menu.current()))
+        self.menu.bind(
+            "<<ComboboxSelected>>", lambda e: self.page(self.order[self.menu.current()])
+        )
         self.compact = None
         viewport = pack(box(main), expand=True, fill="both")
         self.canvas = tk.Canvas(
-            viewport, bg=BG, highlightthickness=0, width=1, height=1
+            viewport, bg=colors.BG, highlightthickness=0, width=1, height=1
         )
         self.vbar = ttk.Scrollbar(viewport, command=self.canvas.yview)
         self.hbar = ttk.Scrollbar(
@@ -429,6 +404,7 @@ class Window:
         self.canvas.configure(
             yscrollcommand=self.vbar.set, xscrollcommand=self.hbar.set
         )
+        viewport.grid_propagate(False)
         viewport.columnconfigure(0, weight=1)
         viewport.rowconfigure(0, weight=1)
         self.canvas.grid(row=0, column=0, sticky="nsew")
@@ -454,7 +430,8 @@ class Window:
         app.bind_all("<MouseWheel>", self.wheel, add="+")
         self.layout()
         self.busy = 0
-        self.page(0)
+        self.launch_last = "--last-hang" in sys.argv
+        self.page(6)
         self.poll()
         self.tick()
 
@@ -478,6 +455,32 @@ class Window:
         if self.pending is None:
             self.resize()
 
+    def update_clock(self):
+        now = dt.datetime.now()
+        self.now_label.configure(text=now.strftime("Сейчас   %d.%m.%Y   ·   %H:%M:%S"))
+        self.app.after(1000 - now.microsecond // 1000, self.update_clock)
+
+    def arrange_clock(self, small):
+        # Keep the clock outside the scrolling page, even on compact displays.
+        needed = sum(
+            w.winfo_reqwidth()
+            for w in (self.help_button, self.status, self.switch, self.now_label)
+        )
+        if not small:
+            needed += self.heading.winfo_reqwidth()
+        inline = self.main.winfo_width() >= needed + 80
+        mode = (inline, small)
+        if self.clock_inline == mode:
+            return
+        self.clock_inline = mode
+        self.now_label.pack_forget()
+        if inline:
+            self.now_label.pack(
+                in_=self.top, side="left", padx=(0 if small else 24, 10)
+            )
+        else:
+            self.now_label.pack(before=self.top, anchor="w", pady=(0, 5))
+
     def resize(self):
         self.pending = None
         width = self.app.winfo_width()
@@ -485,7 +488,10 @@ class Window:
         if width < 10:
             return
         z = self.zoom
-        small = width < 1070 * z or height < 585 * z
+        small = width < 1070 * z or height < 639 * z
+        help_text = "?" if width < 560 * z else "Как читать?"
+        if self.help_button["text"] != help_text:
+            self.help_button.configure(text=help_text)
         if self.compact != small:
             self.compact = small
             if small:
@@ -505,6 +511,7 @@ class Window:
         )
         if int(self.main.pack_info()["padx"]) != margin:
             self.main.pack_configure(padx=margin)
+        self.arrange_clock(small)
         area = self.canvas.master
         aw = area.winfo_width()
         ah = area.winfo_height()
@@ -513,23 +520,48 @@ class Window:
         narrow = aw < 745 * z
         if self.panes:
             host, left, right = self.panes
-            wide = aw >= 1175 * z
+            wide = aw >= (870 if self.view == 6 else 1175) * z
             if getattr(host, "wide", None) != wide:
                 host.wide = wide
-                left.grid(row=0, column=0, sticky="nsew")
+                invert = self.view == 6 and not wide
+                left.grid(
+                    row=1 if invert else 0,
+                    column=0,
+                    sticky="nsew",
+                    pady=(9 if invert else 0, 0),
+                )
                 right.grid(
-                    row=0 if wide else 1,
+                    row=0 if wide or invert else 1,
                     column=1 if wide else 0,
                     sticky="nsew",
                     padx=(12 if wide else 0, 0),
-                    pady=(0 if wide else 10, 0),
+                    pady=(0 if wide or invert else 10, 0),
                 )
-                host.grid_columnconfigure(0, weight=58, uniform="split")
                 host.grid_columnconfigure(
-                    1, weight=42 if wide else 0, uniform="split" if wide else ""
+                    0, weight=39 if self.view == 6 else 58, uniform="split"
+                )
+                host.grid_columnconfigure(
+                    1,
+                    weight=(61 if self.view == 6 else 42) if wide else 0,
+                    uniform="split" if wide else "",
                 )
                 host.grid_rowconfigure(0, weight=1)
                 host.grid_rowconfigure(1, weight=0)
+        if self.view == 6 and self.days:
+            compact = aw < 760 * z
+            for cell in self.stats.winfo_children():
+                mark = cell.winfo_children()[0]
+                if compact and mark.winfo_manager():
+                    mark.pack_forget()
+                elif not compact and not mark.winfo_manager():
+                    mark.pack(
+                        side="left", before=cell.winfo_children()[1], padx=(1, 11)
+                    )
+                cell.winfo_children()[1].config(
+                    wraplength=max(
+                        120, int(aw / 3) - round((50 if compact else 92) * z)
+                    )
+                )
         if self.view == 1 and hasattr(self, "graph") and self.graph.winfo_exists():
             self.graph.config(height=round(max(92 * z, min(ah * 0.31, 320 * z))))
         if self.view == 3:
@@ -570,7 +602,9 @@ class Window:
                 continue
             widgets = row.winfo_children()
             buttons = [
-                b for b in widgets if isinstance(b, (tk.Button, ttk.Combobox, tk.Entry))
+                b
+                for b in widgets
+                if isinstance(b, (ttk.Button, ttk.Combobox, tk.Entry))
             ]
             if len(buttons) < 2:
                 continue
@@ -675,22 +709,70 @@ class Window:
                 )
             )
         )
-        self.status.config(text="●   " + text, fg=MINT if live else GOLD if on else DIM)
-        self.switch.base = RED if on else MINT
+        self.status.config(
+            text="●   " + text,
+            fg=colors.MINT if live else colors.GOLD if on else colors.DIM,
+        )
+
         self.switch.config(
-            text="Остановить" if on else "Начать запись",
-            bg=self.switch.base,
+            text="■   Остановить" if on else "●   Начать запись",
+            style=skin.action_style(self.top, "Stop" if on else "Primary"),
             state=(
                 "disabled"
                 if (not on and running()) or time.monotonic() < self.busy
                 else "normal"
             ),
         )
+        if self.view == 6:
+            self.update_banner()
+            if not self.days and live and self.folder == root:
+                self.page(6)
         if self.view == 3:
             self.autovar.set(auto())
 
+    def sync_theme(self):
+        theme = skin.resolve(self.theme_mode)
+        if theme != self.theme:
+            replace = skin.apply_theme(self.app, theme, self.zoom)
+            self.theme = theme
+            if self.view == 0:
+                self.cards = [
+                    (v, canvas, replace.get(col, col)) for v, canvas, col in self.cards
+                ]
+            for canvas in [getattr(self, "gplot", None)] + [
+                c for _, c, _ in getattr(self, "cards", [])
+            ]:
+                if canvas and canvas.winfo_exists() and hasattr(canvas, "series"):
+                    pts, col, top, marks = canvas.series
+                    draw(canvas, pts, replace.get(col, col), top, marks)
+            self.layout()
+        if self.view == 3:
+            active = skin.MODES[theme].lower()
+            info = (
+                f"Сейчас в Windows выбрана {active} тема приложений. FreezeScope будет следовать её изменениям."
+                if self.theme_mode == "system"
+                else "Тема закреплена для FreezeScope. Настройки Windows на неё не влияют."
+            )
+            if self.theme_info["text"] != info:
+                self.theme_info.configure(text=info)
+
+    def select_theme(self, event=None):
+        mode = list(skin.MODES)[self.theme_picker.current()]
+        try:
+            self.theme_path.write_text(mode, encoding="utf-8")
+        except OSError as error:
+            self.theme_picker.set(skin.MODES[self.theme_mode])
+            messagebox.showerror(
+                "Тема оформления", f"Не удалось сохранить выбор.\n{error}"
+            )
+            return
+        self.theme_mode = mode
+        self.sync_theme()
+
     def tick(self):
         try:
+            if self.theme_mode == "system":
+                self.sync_theme()
             self.update_status()
             if self.view == 0:
                 self.refresh()
@@ -711,27 +793,26 @@ class Window:
         self.checked_size = None
         self.panes = None
         self.view = num
-        self.menu.current(num)
+        if getattr(self, "home_stop", None):
+            self.home_stop.set()
+        if getattr(self, "delay_task", None):
+            self.app.after_cancel(self.delay_task)
+            self.delay_task = None
+        self.menu.current(self.order.index(num))
         self.canvas.yview_moveto(0)
         self.canvas.xview_moveto(0)
         self.layout()
+        if num != 1:
+            self.jump_time = None
+            self.requested = None
         self.generation += 1
         self.scanid += 1
         for w in self.body.winfo_children():
             w.destroy()
-        for i, b in enumerate(self.nav):
-            b.base = "#193937" if i == num else SIDE
-            b.configure(bg=b.base, fg=MINT if i == num else WHITE)
-        self.heading.config(
-            text=[
-                "Обзор",
-                "Архив и анализ",
-                "Журналы",
-                "Настройки",
-                "Видеокарты",
-                "Дампы",
-            ][num]
-        )
+        for i, b in zip(self.order, self.nav):
+            b.selected = i == num
+            b.draw()
+        self.heading.config(text=self.pages[num])
         [
             self.overview,
             self.results,
@@ -739,26 +820,619 @@ class Window:
             self.settings,
             self.cards_page,
             self.dump_page,
+            self.diagnosis,
         ][num]()
+
+    def diagnosis(self):
+        self.home_data = None
+        self.home_info = None
+        self.home_stop = threading.Event()
+        self.home_groups = dict(index(self.folder))
+        self.days = []
+        for day in sorted({k[19:27] for k in self.home_groups}, reverse=True):
+            try:
+                dt.datetime.strptime(day, "%Y%m%d")
+            except ValueError:
+                continue
+            self.days.append(day)
+        banner = pack(box(self.body, colors.BG, padx=0, pady=0), fill="x", pady=(0, 12))
+        self.guide_title = pack(
+            label(banner, "", 13, colors.WHITE, True, justify="left", wraplength=470),
+            fill="x",
+        )
+        self.guide_note = pack(
+            label(banner, "", 10, colors.DIM, justify="left", wraplength=470),
+            fill="x",
+            pady=(4, 0),
+        )
+        banner.bind(
+            "<Configure>",
+            lambda e: [
+                w.configure(wraplength=max(260, e.width - 44))
+                for w in (self.guide_title, self.guide_note)
+            ],
+        )
+        if self.days:
+            self.guide_title.pack_forget()
+            self.guide_note.pack_configure(pady=0)
+        self.update_banner()
+        if not self.days:
+            self.guide_intro()
+            return
+        row = line(self.body)
+        pack(label(row, "Дата поиска", 10, colors.DIM), "left", padx=(0, 7))
+        self.day_pick = pack(
+            ttk.Combobox(
+                row,
+                state="readonly",
+                width=13,
+                values=[
+                    dt.datetime.strptime(d, "%Y%m%d").strftime("%d.%m.%Y")
+                    for d in self.days
+                ],
+            ),
+            "left",
+        )
+        self.day_pick.current(
+            self.days.index(self.last_day)
+            if getattr(self, "last_day", None) in self.days
+            else 0
+        )
+        self.day_pick.bind("<<ComboboxSelected>>", lambda e: self.load_day())
+        pack(label(row, "Время поиска", 10, colors.DIM), "left", padx=(14, 6))
+        self.time_pick = pack(
+            tk.Entry(
+                row,
+                width=9,
+                font=("Segoe UI", 11),
+                bg=colors.PANEL,
+                fg=colors.WHITE,
+                insertbackground=colors.BLUE,
+                highlightcolor=colors.BRAND,
+                highlightthickness=1,
+                highlightbackground=colors.EDGE,
+                relief="flat",
+                justify="center",
+            ),
+            "left",
+            ipady=6,
+        )
+        self.time_pick.bind("<Return>", lambda e: self.by_time())
+        pack(btn(row, "Найти", self.by_time), "left", padx=6)
+        self.find_hang = pack(
+            btn(row, "Последнее зависание", self.last_hang, colors.MINT, colors.BG),
+            "left",
+            padx=3,
+        )
+        pack(btn(row, "Обновить", lambda: self.page(6)), "right")
+        pack(
+            btn(
+                row,
+                "Свои записи" if self.folder != root else "Из папки",
+                lambda: (
+                    self.select_folder(root)
+                    if self.folder != root
+                    else self.select_folder()
+                ),
+            ),
+            "right",
+            padx=6,
+        )
+        self.stats = pack(box(self.body), fill="x", pady=(14, 12))
+        self.stat_values = []
+        for i, (title, icon, fg, bg) in enumerate(
+            [
+                ("Без ответа", "\ue7ba", colors.RED, colors.RED_FILL),
+                ("Высокая нагрузка", "\ue9f9", colors.GOLD, colors.GOLD_FILL),
+                ("Сеансы записи", "\ue81c", colors.BLUE, colors.SOFT),
+            ]
+        ):
+            self.stats.columnconfigure(i, weight=1, uniform="stats")
+            cell = Card(self.stats, padx=12, pady=11)
+            cell.grid(column=i, row=0, sticky="nsew", padx=(0, 10 if i < 2 else 0))
+            mark = pack(
+                tk.Canvas(
+                    cell,
+                    width=round(38 * self.zoom),
+                    height=round(38 * self.zoom),
+                    highlightthickness=0,
+                    bg=colors.PANEL,
+                ),
+                "left",
+                padx=(1, 11),
+            )
+            mark.create_oval(
+                0, 0, round(37 * self.zoom), round(37 * self.zoom), fill=bg, outline=""
+            )
+            mark.create_text(
+                round(18.5 * self.zoom),
+                round(18.5 * self.zoom),
+                text=icon,
+                font=("Segoe MDL2 Assets", 14),
+                fill=fg,
+            )
+            pack(label(cell, title, 10, colors.DIM), fill="x")
+            self.stat_values.append(
+                pack(label(cell, "—", 16, colors.WHITE, True), fill="x")
+            )
+        self.progress = label(self.body, "", 10, colors.DIM, justify="left")
+
+        left, right = self.panels()
+
+        pack(
+            label(left, "События дня", 13, colors.WHITE, True),
+            fill="x",
+            padx=13,
+            pady=(13, 4),
+        )
+        self.count_note = pack(
+            label(
+                left,
+                "",
+                9,
+                colors.DIM,
+                wraplength=round(245 * self.zoom),
+                justify="left",
+            ),
+            fill="x",
+            padx=13,
+            pady=(0, 10),
+        )
+        self.moments = tree(left, [("Время", 82), ("Наблюдение", 222)], 4)
+        self.moments.bind("<<TreeviewSelect>>", self.pick_moment)
+        self.moments.bind("<Double-1>", lambda e: self.more_info())
+        self.moments.tag_configure("end", foreground=colors.BLUE)
+        pack(
+            btn(left, "Поиск по всему архиву", self.search_archive),
+            "bottom",
+            fill="x",
+            padx=10,
+            pady=10,
+        )
+        self.guide_tools = pack(
+            box(right, colors.PANEL, padx=12, pady=10), "bottom", fill="x"
+        )
+        self.more_btn = pack(
+            btn(
+                self.guide_tools, "Подробности", self.more_info, colors.MINT, colors.BG
+            ),
+            "left",
+        )
+        self.hour_btn = pack(
+            btn(self.guide_tools, "График за час", self.hour_view), "left", padx=6
+        )
+        self.response = pack(
+            tk.Canvas(
+                right,
+                width=1,
+                height=round(97 * self.zoom),
+                bg=colors.PANEL,
+                highlightthickness=0,
+            ),
+            "bottom",
+            fill="x",
+            padx=14,
+        )
+        self.response.bind("<Configure>", self.paint_response)
+        self.event_time = pack(
+            label(right, "Событие не выбрано", 11, colors.BLUE, True, justify="left"),
+            fill="x",
+            padx=17,
+            pady=(10, 0),
+        )
+        self.event_time.bind(
+            "<Configure>",
+            lambda e: self.event_time.config(wraplength=max(180, e.width - 4)),
+        )
+        self.guide_text = self.readable(right, 10)
+        self.more_btn.config(state="disabled")
+        self.hour_btn.config(state="disabled")
+        if getattr(self, "launch_last", False):
+            self.launch_last = False
+            self.last_hang()
+        else:
+            self.load_day()
+
+    def update_banner(self):
+        external = self.folder != root
+        if flag.exists():
+            title = (
+                "Запись идёт в фоне" if active() else "Проверяем, поступают ли данные"
+            )
+            note = "После зависания нажмите «Обновить» и выберите время. Закрытие окна не останавливает запись."
+        elif self.days:
+            title = "Что происходило во время зависания?"
+            note = "Выберите время сбоя или найдите последнее зависание автоматически."
+        else:
+            title = "Как поймать зависание?"
+            note = "Сейчас нет записей. Начните запись до следующего сбоя, чтобы сохранить то, что происходило перед ним."
+        if external:
+            note += "  Открыт внешний архив."
+        if self.guide_title.cget("text") != title:
+            self.guide_title.config(text=title)
+        if self.guide_note.cget("text") != note:
+            self.guide_note.config(text=note)
+
+    def readable(self, parent, height):
+        area = pack(box(parent, colors.PANEL), fill="both", expand=True)
+        text = tk.Text(
+            area,
+            bg=colors.PANEL,
+            fg=colors.WHITE,
+            wrap="word",
+            height=height,
+            width=1,
+            padx=17,
+            pady=13,
+            spacing3=5,
+            relief="flat",
+            font=("Segoe UI", 11),
+            selectbackground=colors.EDGE,
+        )
+        bar = pack(ttk.Scrollbar(area, command=text.yview), "right", fill="y")
+
+        def scroll(first, last):
+            if float(first) > 0 or float(last) < 0.9999:
+                if not bar.winfo_manager():
+                    bar.pack(side="right", fill="y", before=text)
+            elif bar.winfo_manager():
+                bar.pack_forget()
+            bar.set(first, last)
+
+        text.config(yscrollcommand=scroll)
+        for name, color, size in (
+            ("hang", colors.WHITE, 16),
+            ("check", colors.WHITE, 16),
+            ("clear", colors.MINT, 15),
+            ("unknown", colors.WHITE, 15),
+            ("tag", colors.BLUE, 10),
+            ("sub", colors.BLUE, 9),
+            ("hint", colors.DIM, 9),
+        ):
+            text.tag_configure(
+                name,
+                foreground=color,
+                font=("Segoe UI", size, "normal" if name == "hint" else "bold"),
+                spacing1=9 if name == "sub" else 2,
+            )
+        pack(text, fill="both", expand=True)
+        return text
+
+    def put_answer(self, lines):
+        txt = self.guide_text
+        txt.config(state="normal")
+        txt.delete("1.0", "end")
+        for message, tag in lines:
+            txt.insert("end", message + "\n", tag)
+        txt.config(state="disabled")
+        txt.yview_moveto(0)
+        self.layout()
+
+    def guide_intro(self):
+        row = line(self.body)
+        pack(btn(row, "Обновить", lambda: self.page(6)), "left")
+        pack(btn(row, "Открыть архив", self.select_folder), "left", padx=8)
+        if self.folder != root:
+            pack(btn(row, "Свои записи", lambda: self.select_folder(root)), "left")
+        pack(box(self.body, height=12), fill="x")
+        self.guide_text = self.readable(
+            pack(Card(self.body), fill="both", expand=True), 17
+        )
+        self.put_answer(
+            [
+                ("ПЕРВЫЙ ЗАПУСК", "tag"),
+                ("1    Нажмите «Начать запись»", "unknown"),
+                (
+                    "Дождитесь статуса «Идёт запись». Можно закрыть окно и работать как обычно. Чтобы завершить запись, откройте программу и нажмите «Остановить».",
+                    "body",
+                ),
+                ("2    Запомните примерное время", "unknown"),
+                (
+                    "Когда всё снова заработает, вернитесь на эту страницу и нажмите «Обновить». Если компьютер пришлось перезапустить, найдите последний замер предыдущего сеанса.",
+                    "body",
+                ),
+                ("3    Прочитайте вывод и проверьте одну версию", "unknown"),
+                (
+                    "Например, если браузер молчал, а панель задач отвечала, сначала стоит повторить действия без тяжёлой вкладки. Результаты появятся здесь.",
+                    "body",
+                ),
+                (
+                    "Журналы остаются на этом ПК. Нужны 2 ГиБ свободного места. Настройки хранения и автозапуска доступны в разделе «Настройки».",
+                    "hint",
+                ),
+            ]
+        )
+
+    def show_progress(self, text):
+        self.progress.config(text=text)
+        if text:
+            self.progress.pack(before=self.panes[0], fill="x", pady=(0, 8))
+        else:
+            self.progress.pack_forget()
+        self.layout()
+
+    def load_day(self):
+        if getattr(self, "delay_task", None):
+            self.app.after_cancel(self.delay_task)
+            self.delay_task = None
+        self.home_stop.set()
+        self.home_stop = threading.Event()
+        self.generation += 1
+        self.home_info = self.home_data = None
+        self.paint_response()
+        self.home_choice = None
+        self.event_time.config(text="Событие не выбрано")
+        self.last_day = self.days[self.day_pick.current()]
+        day = self.last_day
+        self.time_pick.delete(0, "end")
+        self.moments.delete(*self.moments.get_children())
+        self.more_btn.config(state="disabled")
+        self.hour_btn.config(state="disabled")
+        self.count_note.config(text="Читаю записи за день…")
+        self.find_hang.config(state="disabled", text="Последнее зависание")
+        self.show_progress(
+            text="Ищу задержки окон, перерывы записи и длительную нагрузку…"
+        )
+        self.put_answer([("Проверяю записи…", "unknown")])
+        blocks = self.home_groups
+        stop = self.home_stop
+
+        def ready(data):
+            if data is None:
+                return
+            self.home_data = data
+            self.find_hang.config(state="normal")
+            self.choices = data.findings + data.ends
+            self.count_note.config(text="Выберите событие для разбора")
+            for widget, num in zip(
+                self.stat_values,
+                (
+                    sum(m.hang for m in data.findings),
+                    sum(
+                        not m.hang and m.kind != "Пауза в записи" for m in data.findings
+                    ),
+                    len(data.ends),
+                ),
+            ):
+                widget.config(text=str(num))
+            self.show_progress(f"Ошибок чтения   {data.errors}" if data.errors else "")
+            for idx, moment in enumerate(self.choices):
+                tag = (
+                    "end"
+                    if moment in data.ends
+                    else ("0" if moment.kind.startswith("Окно") else "1")
+                )
+                self.moments.insert(
+                    "",
+                    "end",
+                    iid=str(idx),
+                    values=(clock(moment.at), moment.description),
+                    tags=(tag,),
+                )
+            if self.choices:
+                self.moments.selection_set("0")
+            else:
+                self.put_answer(
+                    [
+                        ("Нет подходящих замеров", "unknown"),
+                        (
+                            "Выберите другую дату или откройте «Архив и анализ» для проверки остальных журналов.",
+                            "body",
+                        ),
+                    ]
+                )
+
+        self.async_load(lambda: guide.scan(blocks, day, stop.is_set), ready)
+
+    def search_archive(self):
+        self.groups = self.home_groups
+        self.scan()
+
+    def pick_moment(self, *_):
+        sel = self.moments.selection()
+        if not sel or not self.home_data:
+            return
+        self.open_moment(self.choices[int(sel[0])])
+
+    def by_time(self):
+        if not self.home_data:
+            return
+        try:
+            m = self.home_data.locate(self.time_pick.get())
+        except ValueError as exc:
+            messagebox.showinfo("Поиск по времени", str(exc))
+            return
+        if m in self.choices:
+            item = str(self.choices.index(m))
+            self.moments.see(item)
+            if self.moments.selection() != (item,):
+                self.moments.selection_set(item)
+                return
+        else:
+            self.moments.selection_remove(*self.moments.selection())
+        self.open_moment(m)
+
+    def open_moment(self, moment):
+        self.home_info = None
+        self.paint_response()
+        self.home_choice = moment
+        date = dt.datetime.strptime(moment.key[-11:], "%Y%m%d-%H").strftime("%d.%m.%Y")
+        self.event_time.config(
+            text=f"Выбранное событие   ·   {date}   ·   {clock(moment.at)}"
+        )
+        self.more_btn.config(state="disabled")
+        self.hour_btn.config(state="normal")
+        self.time_pick.delete(0, "end")
+        self.time_pick.insert(0, clock(moment.at))
+        self.put_answer([("Сопоставляю замеры…", "tag")])
+        blocks = self.home_groups
+        if getattr(self, "delay_task", None):
+            self.app.after_cancel(self.delay_task)
+
+        def ready(info):
+            if self.home_choice is not moment:
+                return
+            self.home_info = info
+            self.paint_response()
+            self.more_btn.config(state="normal")
+            self.put_answer(guide.explanation(info, moment, include_stamp=False))
+
+        def run():
+            self.delay_task = None
+            self.async_load(
+                lambda: incident.inspect(blocks, moment.key, moment.at), ready
+            )
+
+        self.delay_task = self.app.after(100, run)
+
+    def more_info(self):
+        if self.home_info:
+            self.show_incident(self.home_info)
+
+    def hour_view(self):
+        self.key = self.home_choice.key
+        self.jump_time = self.home_choice.at
+        self.page(1)
+
+    def last_hang(self):
+        self.home_stop.set()
+        self.home_stop = threading.Event()
+        stop = self.home_stop
+        blocks, days = self.home_groups, self.days
+        self.find_hang.config(text="Поиск…", state="disabled")
+        self.show_progress(
+            text="Проверяю отклик окна и панели задач за все дни, начиная с последнего…"
+        )
+
+        def done(result):
+            if stop.is_set():
+                return
+            day, incomplete = result
+            self.find_hang.config(text="Последнее зависание", state="normal")
+            if day:
+                self.day_pick.current(days.index(day))
+                self.load_day()
+            else:
+                if self.home_data is None:
+                    self.load_day()
+                self.show_progress(
+                    text="Повторных пропусков ответа в доступных записях нет. Короткая задержка могла пройти между проверками."
+                )
+            if incomplete:
+                messagebox.showwarning(
+                    "Не все записи доступны",
+                    "Часть данных не удалось прочитать. Поиск учитывает доступные проверки.",
+                )
+
+        self.async_load(lambda: guide.latest_hang(blocks, days, stop.is_set), done)
+
+    def paint_response(self, *_):
+        c = self.response
+        c.delete("all")
+        if not self.home_info:
+            return
+        checks = self.home_info["checks"]
+        w = c.winfo_width()
+        z = self.zoom
+        if w < 60:
+            return
+
+        def note(x, y, text, color=colors.DIM, anchor="w", size=9):
+            c.create_text(
+                x,
+                round(y * z),
+                text=text,
+                anchor=anchor,
+                font=("Segoe UI", size),
+                fill=color,
+            )
+
+        c.create_line(0, 1, w, 1, fill=colors.EDGE)
+        note(2, 15, "Отклик за 30 секунд", colors.WHITE)
+        (
+            note(w - 3, 15, "●   ответ есть", colors.MINT, "e")
+            if w < 350 * z
+            else note(w - 135 * z, 15, "●   ответ есть", colors.MINT, "e")
+        )
+        if w >= 350 * z:
+            note(w - 3, 15, "●   нет ответа", colors.RED, "e")
+        left = round(106 * z)
+        step = (w - left - 3) / 15
+        for i, text in enumerate(("Окно", "Панель задач"), 1):
+            y = 17 + i * 21
+            note(2, y, text)
+            for index in range(15):
+                states = {
+                    r[i] for r in checks if min(14, int((r[0] + 10) / 2)) == index
+                }
+                fill = (
+                    colors.FAIL
+                    if "timeout" in states
+                    else colors.SUCCESS if "ok" in states else colors.EDGE
+                )
+                c.create_rectangle(
+                    left + index * step,
+                    (y - 5) * z,
+                    left + (index + 1) * step - 2,
+                    (y + 5) * z,
+                    fill=fill,
+                    outline="",
+                )
+        note(2, 81, "Серый — нет данных", colors.DIM, size=8)
+        note(w - 3, 81, "1 деление ≈ 2 с", colors.DIM, "e", 8)
+        c.create_line(
+            left + 5 * step - 1,
+            29 * z,
+            left + 5 * step - 1,
+            69 * z,
+            fill=colors.WHITE,
+            width=1,
+        )
+
+    def explain_page(self):
+        title, sections = guide.HELP[self.view]
+        old = getattr(self, "help_window", None)
+        if old and old.winfo_exists():
+            old.destroy()
+        popup = self.help_window = tk.Toplevel(self.app)
+        popup.title("FreezeScope   /   Справка")
+        popup.configure(bg=colors.BG, padx=14, pady=14)
+        popup.iconbitmap(str(Path(__file__).with_name("scope.ico")))
+        popup.geometry(
+            f"{min(round(625*self.zoom),self.area[0]-35)}x{min(round(565*self.zoom),self.area[1]-65)}"
+        )
+        popup.bind("<Escape>", lambda e: popup.destroy())
+        pack(
+            btn(popup, "Понятно", popup.destroy, colors.MINT, colors.BG),
+            "bottom",
+            anchor="e",
+            pady=(12, 0),
+        )
+        txt = self.readable(popup, 12)
+        txt.insert("end", title + "\n", "unknown")
+        for q, answer in sections:
+            txt.insert("end", q + "\n", "sub")
+            txt.insert("end", answer + "\n")
+        txt.config(state="disabled")
 
     def overview(self):
         self.preview = None
-        self.note = pack(label(self.body, "", 10, DIM), fill="x", pady=(0, 12))
+        self.note = pack(label(self.body, "", 10, colors.DIM), fill="x", pady=(0, 12))
         row = line(self.body)
         self.cards = []
         for i, (text, col) in enumerate(
             zip(
                 ["ПРОЦЕССОР", "ПАМЯТЬ", "ВИДЕОКАРТА", "ТЕМП. GPU"],
-                [MINT, BLUE, PINK, GOLD],
+                [colors.MINT, colors.BLUE, colors.PINK, colors.GOLD],
             )
         ):
             row.columnconfigure(i, weight=1, uniform="cards")
-            f = box(row, PANEL, padx=13, pady=12)
+            f = Card(row, padx=14, pady=13)
             f.grid(row=0, column=i, sticky="nsew", padx=(0, 8 if i < 3 else 0))
-            pack(label(f, text, 9, DIM, True), fill="x")
+            pack(label(f, text, 9, colors.DIM, True), fill="x")
             v = pack(label(f, "—", 19, col, True), fill="x", pady=4)
             c = pack(
-                tk.Canvas(f, width=1, height=46, bg=PANEL, highlightthickness=0),
+                tk.Canvas(f, width=1, height=46, bg=colors.PANEL, highlightthickness=0),
                 fill="x",
             )
             c.bind(
@@ -771,8 +1445,11 @@ class Window:
             )
             self.cards.append((v, c, col))
         row = line(self.body)
-        pack(label(row, "Процессы", 13, WHITE, True), "left", pady=13)
-        pack(label(row, "Выборка каждые 5 с   ·   CPU за интервал", 9, DIM), "right")
+        pack(label(row, "Процессы", 13, colors.WHITE, True), "left", pady=13)
+        pack(
+            label(row, "Выборка каждые 5 с   ·   CPU за интервал", 9, colors.DIM),
+            "right",
+        )
         self.pt = tree(
             self.body,
             [
@@ -785,10 +1462,14 @@ class Window:
             ],
             5,
         )
-        bottom = pack(box(self.body, PANEL, padx=14, pady=12), fill="x", pady=(13, 0))
+        bottom = pack(
+            box(self.body, colors.PANEL, padx=14, pady=12), fill="x", pady=(13, 0)
+        )
         pack(btn(bottom, "К анализу   →", lambda: self.page(1)), "right")
         self.hint = pack(
-            label(bottom, "", 10, DIM, wraplength=490, justify="left"), "left", fill="x"
+            label(bottom, "", 10, colors.DIM, wraplength=490, justify="left"),
+            "left",
+            fill="x",
         )
         self.app.after_idle(lambda: self.refresh() if self.view == 0 else None)
 
@@ -985,14 +1666,14 @@ class Window:
                 self.body,
                 str(self.folder) + "   ·   блоков по часам: " + str(len(keys)),
                 9,
-                DIM,
+                colors.DIM,
             ),
             fill="x",
             pady=(6, 10),
         )
         if not keys:
             pack(
-                label(self.body, "Здесь пока нет сеансов", 16, WHITE, True),
+                label(self.body, "Здесь пока нет сеансов", 16, colors.WHITE, True),
                 pady=(60, 8),
             )
             pack(
@@ -1000,7 +1681,7 @@ class Window:
                     self.body,
                     "Начните запись или выберите папку со старыми журналами.",
                     11,
-                    DIM,
+                    colors.DIM,
                 )
             )
         return bool(keys)
@@ -1037,12 +1718,12 @@ class Window:
             return
         popup = self.scanner = tk.Toplevel(self.app)
         popup.title("FreezeScope  /  Поиск по архиву")
-        popup.configure(bg=BG, padx=16, pady=16)
+        popup.configure(bg=colors.BG, padx=16, pady=16)
         popup.geometry(
             f"{min(round(850*self.zoom),self.area[0]-35)}x{min(round(510*self.zoom),self.area[1]-70)}"
         )
         state = pack(
-            label(popup, "Читаю архив…", 12, WHITE, True), fill="x", pady=(0, 10)
+            label(popup, "Читаю архив…", 12, colors.WHITE, True), fill="x", pady=(0, 10)
         )
         tab = tree(popup, [("Дата", 126), ("Время", 100), ("Наблюдение", 460)])
         items = {}
@@ -1051,12 +1732,12 @@ class Window:
         def choose(*_):
             if tab.selection():
                 self.folder = folder
-                self.key = items[tab.selection()[0]]
+                self.key, self.requested = items[tab.selection()[0]]
                 popup.destroy()
                 self.page(1)
 
         pack(
-            btn(popup, "Открыть выбранный час", choose, MINT, BG),
+            btn(popup, "Перейти к эпизоду", choose, colors.MINT, colors.BG),
             pady=(12, 0),
             anchor="e",
         )
@@ -1087,7 +1768,7 @@ class Window:
                         values=(title(key).split()[0], t, n),
                         tags=(str(lvl),),
                     )
-                    items[item] = key
+                    items[item] = (key, (lvl, t, n))
                 state.config(
                     text=f"Проверено блоков   {pos} / {len(entries)}      •      Эпизодов   {len(items)}"
                 )
@@ -1100,8 +1781,8 @@ class Window:
 
     def panels(self):
         host = pack(box(self.body), fill="both", expand=True)
-        left = box(host)
-        right = box(host, PANEL)
+        left = Card(host)
+        right = Card(host)
         self.panes = (host, left, right)
         left.grid(row=0, column=0, sticky="nsew")
         right.grid(row=1, column=0, sticky="nsew", pady=(9, 0))
@@ -1112,7 +1793,9 @@ class Window:
             return
         files = self.groups[self.key]
         row = line(self.body)
-        self.summary = pack(label(row, "Анализирую час…", 11, WHITE, True), "left")
+        self.summary = pack(
+            label(row, "Анализирую час…", 11, colors.WHITE, True), "left"
+        )
         pack(btn(row, "Весь архив", self.scan), "right", padx=(7, 0))
         self.save = pack(btn(row, "Отчёт TXT", self.export), "right")
         self.save.config(state="disabled")
@@ -1121,22 +1804,73 @@ class Window:
         )
         self.metric.bind("<<ComboboxSelected>>", self.chart)
         self.graph = pack(
-            tk.Canvas(self.body, bg=PANEL, height=93, highlightthickness=0),
+            tk.Canvas(self.body, bg=colors.PANEL, height=93, highlightthickness=0),
             fill="x",
             pady=(9, 2),
         )
+        self.span = None
+        self.focus_second = None
+        self.graph.configure(cursor="crosshair")
         self.graph.bind("<Configure>", self.chart)
-        self.caption = pack(label(self.body, "", 9, DIM), fill="x", pady=(0, 8))
+        self.graph.bind("<Motion>", self.cursor_time)
+        self.graph.bind("<Leave>", lambda e: e.widget.delete("cursor"))
+        self.graph.bind(
+            "<Button-1>",
+            lambda e: (
+                self.investigate(self.point_time(e))
+                if self.span and self.inspect_button.instate(["!disabled"])
+                else None
+            ),
+        )
+        self.caption = pack(label(self.body, "", 9, colors.DIM), fill="x", pady=(0, 8))
+        toolbar = line(self.body)
+        toolbar.pack_configure(pady=(0, 9))
+        self.when = tk.StringVar(value=self.key[-2:] + ":00:00")
+        pack(label(toolbar, "Время", 10, colors.DIM), "left", padx=(0, 8))
+        entry = pack(
+            tk.Entry(
+                toolbar,
+                textvariable=self.when,
+                width=10,
+                bg=colors.PANEL,
+                fg=colors.WHITE,
+                insertbackground=colors.BLUE,
+                highlightcolor=colors.BRAND,
+                highlightthickness=1,
+                highlightbackground=colors.EDGE,
+                font=("Segoe UI", 11),
+                relief="flat",
+                justify="center",
+            ),
+            "left",
+            ipady=6,
+        )
+        entry.bind("<Return>", lambda e: self.investigate())
+        self.inspect_button = pack(
+            btn(toolbar, "Разбор эпизода", self.investigate, colors.MINT, colors.BG),
+            "left",
+            padx=8,
+        )
+        self.end_button = pack(
+            btn(toolbar, "Конец записи", lambda: self.investigate(self.last_sample)),
+            "left",
+        )
+        self.end_button.config(state="disabled")
         left, right = self.panels()
         self.table = tree(left, [("Время", 100), ("Тип", 132), ("Наблюдение", 400)], 3)
         self.table.bind("<<TreeviewSelect>>", self.explain)
+        self.table.bind("<Return>", lambda e: self.investigate())
+        self.table.bind(
+            "<Double-1>",
+            lambda e: self.investigate() if self.table.identify_row(e.y) else None,
+        )
         self.detail = pack(
             tk.Text(
                 right,
                 width=1,
                 height=7,
-                bg=PANEL,
-                fg=WHITE,
+                bg=colors.PANEL,
+                fg=colors.WHITE,
                 font=("Segoe UI", 10),
                 wrap="word",
                 padx=12,
@@ -1151,15 +1885,29 @@ class Window:
         bar = pack(ttk.Scrollbar(right, command=self.detail.yview), "right", fill="y")
         self.detail.config(yscrollcommand=bar.set)
         self.detail.tag_configure(
-            "name", foreground=WHITE, font=("Segoe UI", 11, "bold")
+            "name", foreground=colors.WHITE, font=("Segoe UI", 11, "bold")
         )
-        self.detail.tag_configure("tip", foreground=MINT)
+        self.detail.tag_configure("tip", foreground=colors.MINT)
         self.curves = {}
         self.issues = []
-        self.async_load(lambda: analyze(files), self.show_analysis)
+
+        def load():
+            results = analyze(files)
+            last = max((t for t, _ in rows(files.get("pulse"))), default=None)
+            if last is None:
+                last = max((t for a in results[1].values() for t, _ in a), default=None)
+            return results, last
+
+        self.async_load(load, self.show_analysis)
 
     def show_analysis(self, data):
-        self.issues, self.curves = data
+        (self.issues, self.curves), last = data
+        if last is not None:
+            self.last_sample = int(last)
+            self.end_button.config(state="normal")
+            self.when.set(clock(last))
+        requested = getattr(self, "requested", None)
+        self.requested = None
         self.save.configure(state="normal")
         self.summary.config(text="Эпизодов для проверки  ·  " + str(len(self.issues)))
         self.metric.config(values=list(self.curves))
@@ -1174,8 +1922,24 @@ class Window:
                 values=(t, ["Нет ответа", "Проверить", "Сбор данных"][lev], n),
                 tags=(str(lev),),
             )
-        if self.issues:
-            self.table.selection_set("0")
+        jump = getattr(self, "jump_time", None)
+        self.jump_time = None
+        if jump is not None:
+            self.when.set(clock(jump))
+            self.focus_second = jump
+            self.chart()
+            self.detail.config(state="normal")
+            self.detail.insert(
+                "end",
+                f"Выбрано {clock(jump)}. Жёлтая линия отмечает время на графике. Нажмите «Разбор эпизода», чтобы посмотреть объяснение.",
+            )
+            self.detail.config(state="disabled")
+        elif self.issues:
+            idx = next(
+                (i for i, item in enumerate(self.issues) if item[:3] == requested), 0
+            )
+            self.table.selection_set(str(idx))
+            self.table.see(str(idx))
         else:
             self.detail.config(state="normal")
             self.detail.insert(
@@ -1191,7 +1955,7 @@ class Window:
         if not a:
             return
         start = a[0][0]
-        span = max(1, a[-1][0] - start)
+        self.span = (start, a[-1][0])
         unit = (
             "°C"
             if k == "°C"
@@ -1203,23 +1967,236 @@ class Window:
         for lev, t, *_ in self.issues:
             if lev == 0:
                 h, m, s = map(int, t.split(":"))
-                markers.append((3600 * h + 60 * m + s - start) / span)
-        draw(
+                markers.append(3600 * h + 60 * m + s)
+        timeline(
             self.graph,
-            [v for t, v in a],
-            MINT,
+            a,
+            start,
+            a[-1][0],
             max(1, peak) if unit not in ("%", "°C") else max(100, peak),
+            colors.MINT,
             markers,
+            self.focus_second,
         )
         self.caption.config(
-            text=f"{clock(start)}  —  {clock(a[-1][0])}     /     Пик {peak:.2f} {unit}     /     Красные метки — тайм-ауты окна"
+            text=f"{clock(start)}  —  {clock(a[-1][0])}     /     Пик {peak:.2f} {unit}     /     Красный — тайм-аут   ·   Нажмите на график для разбора"
         )
+
+    def point_time(self, e):
+        start, end = self.span
+        return int(
+            start
+            + (end - start) * max(0, min(1, e.x / max(1, e.widget.winfo_width() - 1)))
+        )
+
+    def cursor_time(self, e):
+        if not self.span:
+            return
+        c = self.graph
+        c.delete("cursor")
+        x = e.x
+        t = self.point_time(e)
+        c.create_line(
+            x, 0, x, c.winfo_height(), fill=colors.WHITE, tags="cursor", dash=(2, 2)
+        )
+        item = c.create_text(
+            x + 6 if x < c.winfo_width() / 2 else x - 6,
+            9,
+            text=clock(t),
+            anchor="nw" if x < c.winfo_width() / 2 else "ne",
+            fill=colors.WHITE,
+            font=("Segoe UI", 10, "bold"),
+            tags="cursor",
+        )
+        bg = c.create_rectangle(
+            *c.bbox(item), fill=colors.BG, outline="", tags="cursor"
+        )
+        c.tag_lower(bg, item)
+
+    def investigate(self, at=None):
+        if (
+            self.view != 1
+            or not self.groups
+            or self.inspect_button.instate(["disabled"])
+        ):
+            return
+        if at is None:
+            try:
+                at = incident.seconds(self.when.get().strip())
+            except ValueError:
+                messagebox.showinfo(
+                    "Время", "Введите местное время в формате ЧЧ:ММ:СС."
+                )
+                return
+        if at // 3600 != int(self.key[-2:]):
+            messagebox.showinfo(
+                "Время", "Выберите в списке час, к которому относится это время."
+            )
+            return
+        self.when.set(clock(at))
+        self.focus_second = at
+        self.chart()
+        self.inspect_button.config(state="disabled")
+        groups, key = self.groups, self.key
+        self.ticket = getattr(self, "ticket", 0) + 1
+        ticket = self.ticket
+
+        def ready(info):
+            if ticket != self.ticket:
+                return
+            self.inspect_button.config(state="normal", text="Разбор эпизода")
+            if isinstance(info, Exception):
+                messagebox.showerror("Разбор эпизода", str(info))
+                return
+            self.show_incident(info)
+
+        def work():
+            try:
+                return incident.inspect(groups, key, at)
+            except Exception as exc:
+                return exc
+
+        self.async_load(work, ready)
+
+    def show_incident(self, info):
+        old = getattr(self, "incident_window", None)
+        if old and old.winfo_exists():
+            old.destroy()
+        win = self.incident_window = tk.Toplevel(self.app)
+        win.title("FreezeScope   /   Разбор эпизода")
+        win.configure(bg=colors.BG, padx=14, pady=12)
+        win.iconbitmap(str(Path(__file__).with_name("scope.ico")))
+        z = self.zoom
+        sw, sh = self.area
+        win.geometry(f"{min(round(910*z),sw-30)}x{min(round(790*z),sh-65)}")
+        win.minsize(min(round(530 * z), sw - 30), min(round(360 * z), sh - 65))
+        win.bind("<Escape>", lambda e: win.destroy())
+        head = line(win)
+        pack(label(head, "Разбор эпизода", 14, colors.WHITE, True), "left")
+        pack(
+            label(
+                head,
+                info["center"].strftime("%d.%m.%Y   /   %H:%M:%S"),
+                11,
+                colors.MINT,
+                True,
+            ),
+            "right",
+        )
+        foot = line(win)
+        foot.pack_configure(side="bottom", pady=(10, 0))
+
+        def save():
+            filename = filedialog.asksaveasfilename(
+                parent=win,
+                initialfile="FreezeScope-summary.txt",
+                defaultextension=".txt",
+                filetypes=[("Текст", "*.txt")],
+                title="Сводка без имён, PID, путей и абсолютного времени",
+            )
+            if filename:
+                try:
+                    Path(filename).write_text(
+                        incident.share(info), encoding="utf-8-sig"
+                    )
+                except OSError as exc:
+                    messagebox.showerror("Экспорт", str(exc), parent=win)
+
+        pack(btn(foot, "Сводка без имён • TXT", save, colors.MINT, colors.BG), "left")
+        pack(btn(foot, "Закрыть", win.destroy), "right")
+        metrics = info["metrics"]
+        if metrics:
+            strip = line(win)
+            strip.pack_configure(pady=(10, 4))
+            metric = pack(
+                ttk.Combobox(strip, values=list(metrics), state="readonly", width=21),
+                "left",
+            )
+            metric.current(0)
+            note = pack(label(strip, "", 10, colors.DIM), "right")
+            plot = pack(
+                tk.Canvas(
+                    win, bg=colors.PANEL, height=round(108 * z), highlightthickness=0
+                ),
+                fill="x",
+            )
+
+            def render(*_):
+                name = metric.get()
+                values = metrics[name]
+                peak = max(v for t, v in values)
+                unit = {"Диск": "мс", "Температура GPU": "°C"}.get(name, "%")
+                note.config(text=f"Пик   {peak:.1f} {unit}    /    −60…+20 с")
+                timeline(
+                    plot,
+                    values,
+                    -60,
+                    20,
+                    max(1 if unit == "мс" else 100, peak),
+                    colors.MINT,
+                    [t for t, f, b, _ in info["checks"] if "timeout" in (f, b)],
+                    0,
+                )
+
+            plot.bind("<Configure>", render)
+            metric.bind("<<ComboboxSelected>>", render)
+            pack(
+                label(
+                    win,
+                    "Красный — тайм-аут окна или панели    /    Жёлтый — выбранное время",
+                    9,
+                    colors.DIM,
+                    wraplength=round(470 * z),
+                    justify="left",
+                ),
+                fill="x",
+                pady=(4, 0),
+            )
+        content = pack(box(win, colors.PANEL), fill="both", expand=True, pady=(9, 0))
+        txt = tk.Text(
+            content,
+            bg=colors.PANEL,
+            fg=colors.WHITE,
+            width=1,
+            height=2,
+            padx=16,
+            pady=12,
+            wrap="word",
+            relief="flat",
+            font=("Segoe UI", 11),
+            spacing3=5,
+        )
+        scroll = pack(ttk.Scrollbar(content, command=txt.yview), "right", fill="y")
+        txt.config(yscrollcommand=scroll.set)
+        pack(txt, fill="both", expand=True)
+        txt.tag_configure(
+            "lead", foreground=colors.WHITE, font=("Segoe UI", 13, "bold")
+        )
+        txt.tag_configure(
+            "section",
+            foreground=colors.MINT,
+            font=("Segoe UI", 12, "bold"),
+            spacing1=10,
+        )
+        txt.tag_configure("warning", foreground=colors.GOLD)
+        txt.tag_configure("muted", foreground=colors.DIM, font=("Segoe UI", 10))
+        for value, style in incident.summary(info):
+            txt.insert("end", value + "\n", style)
+        txt.configure(state="disabled")
 
     def explain(self, *_):
         if not self.table.selection():
             return
         lev, t, n, why, tip = self.issues[int(self.table.selection()[0])]
         self.detail.config(state="normal")
+        if t[:2] == self.key[-2:]:
+            self.when.set(t)
+            self.focus_second = incident.seconds(t)
+            self.chart()
+        else:
+            self.when.set(self.key[-2:] + ":00:00")
+            self.focus_second = None
+            self.chart()
         self.detail.delete("1.0", "end")
         self.detail.insert("end", t + "    " + n + "\n", "name")
         self.detail.insert("end", why + "\n\n")
@@ -1237,7 +2214,7 @@ class Window:
         if not dst:
             return
         text = [
-            "FreezeScope 1.2.0   /   " + title(self.key),
+            f"FreezeScope {VERSION}   /   " + title(self.key),
             "Автоматический разбор одного часа. Совпадение по времени не доказывает причину.",
             "Каналы: " + ", ".join(self.groups[self.key]),
         ]
@@ -1268,9 +2245,12 @@ class Window:
         self.search = pack(
             tk.Entry(
                 row,
-                bg=PANEL,
-                fg=WHITE,
-                insertbackground=MINT,
+                bg=colors.PANEL,
+                fg=colors.WHITE,
+                insertbackground=colors.BLUE,
+                highlightcolor=colors.BRAND,
+                highlightthickness=1,
+                highlightbackground=colors.EDGE,
                 relief="flat",
                 font=("Segoe UI", 11),
                 width=18,
@@ -1281,9 +2261,9 @@ class Window:
         )
         pack(btn(row, "Найти", lambda: self.filter()), "left")
         pack(btn(row, "→", lambda: self.move(1)), "right")
-        self.count = pack(label(row, "", 9, DIM), "right", padx=6)
+        self.count = pack(label(row, "", 9, colors.DIM), "right", padx=6)
         pack(btn(row, "←", lambda: self.move(-1)), "right")
-        self.help = pack(label(self.body, "", 9, DIM), fill="x", pady=7)
+        self.help = pack(label(self.body, "", 9, colors.DIM), fill="x", pady=7)
         left, right = self.panels()
         self.raw = tree(
             left,
@@ -1297,8 +2277,8 @@ class Window:
                 f,
                 height=8,
                 width=1,
-                bg=PANEL,
-                fg=WHITE,
+                bg=colors.PANEL,
+                fg=colors.WHITE,
                 wrap="word",
                 font=("Consolas", 10),
                 relief="flat",
@@ -1383,7 +2363,9 @@ class Window:
         self.data.config(state="normal")
         self.data.delete("1.0", "end")
         obj = json.loads(v)
-        self.data.tag_configure("brief", font=("Segoe UI", 10, "bold"), foreground=MINT)
+        self.data.tag_configure(
+            "brief", font=("Segoe UI", 10, "bold"), foreground=colors.MINT
+        )
         self.data.insert(
             "end", t + "    " + describe_record(self.channel, obj) + "\n\n", "brief"
         )
@@ -1392,7 +2374,7 @@ class Window:
 
     def cards_page(self):
         self.gnote = pack(
-            label(self.body, "", 10, DIM, wraplength=700, justify="left"),
+            label(self.body, "", 10, colors.DIM, wraplength=700, justify="left"),
             fill="x",
             pady=(0, 10),
         )
@@ -1411,14 +2393,14 @@ class Window:
         self.gtable.master.pack_configure(expand=False, fill="x", pady=(0, 10))
         self.gsamples = {}
         plot, details = self.panels()
-        plot.configure(bg=PANEL, padx=14, pady=10)
-        self.gtitle = pack(label(plot, "Загрузка GPU", 12, MINT, True), fill="x")
+        plot.configure(padding=(14, 10))
+        self.gtitle = pack(label(plot, "Загрузка GPU", 12, colors.MINT, True), fill="x")
         self.gplot = pack(
             tk.Canvas(
                 plot,
                 height=round(118 * self.zoom),
                 width=1,
-                bg=PANEL,
+                bg=colors.PANEL,
                 highlightthickness=0,
             ),
             fill="both",
@@ -1426,15 +2408,15 @@ class Window:
             pady=8,
         )
         self.gplot.bind("<Configure>", self.gchart)
-        self.gcaption = pack(label(plot, "", 10, DIM), fill="x")
+        self.gcaption = pack(label(plot, "", 10, colors.DIM), fill="x")
         self.gtable.bind("<<TreeviewSelect>>", self.gdetail)
         self.gtext = pack(
             tk.Text(
                 details,
                 width=1,
                 height=10,
-                bg=PANEL,
-                fg=WHITE,
+                bg=colors.PANEL,
+                fg=colors.WHITE,
                 font=("Segoe UI", 11),
                 wrap="word",
                 padx=14,
@@ -1446,14 +2428,14 @@ class Window:
             expand=True,
         )
         self.gtext.tag_configure(
-            "title", foreground=MINT, font=("Segoe UI", 11, "bold")
+            "title", foreground=colors.MINT, font=("Segoe UI", 11, "bold")
         )
         pack(
             label(
                 self.body,
                 "Показаны доступные датчики. При выключенной записи опрос идёт только на открытой вкладке, без сохранения. История графика сбрасывается при выходе с вкладки.",
                 10,
-                DIM,
+                colors.DIM,
                 wraplength=670,
                 justify="left",
             ),
@@ -1563,17 +2545,17 @@ class Window:
                 else "Нет данных о загрузке"
             )
         )
-        draw(self.gplot, data, MINT)
+        draw(self.gplot, data, colors.MINT)
         if len(data) == 1:
             y = 2 + (self.gplot.winfo_height() - 5) * (
                 1 - min(100, max(0, data[0])) / 100
             )
-            self.gplot.create_oval(1, y - 4, 9, y + 4, fill=MINT, outline="")
+            self.gplot.create_oval(1, y - 4, 9, y + 4, fill=colors.MINT, outline="")
             self.gplot.create_text(
                 self.gplot.winfo_width() / 2,
                 self.gplot.winfo_height() / 2,
                 text="Ожидание следующего замера",
-                fill=DIM,
+                fill=colors.DIM,
                 font=("Segoe UI", 10),
             )
 
@@ -1648,7 +2630,7 @@ class Window:
             5,
         )
         self.dnote = pack(
-            label(self.body, "", 9, DIM, wraplength=680, justify="left"),
+            label(self.body, "", 9, colors.DIM, wraplength=680, justify="left"),
             fill="x",
             pady=6,
         )
@@ -1660,8 +2642,8 @@ class Window:
                 width=1,
                 wrap="word",
                 font=("Segoe UI", 10),
-                fg=WHITE,
-                bg=PANEL,
+                fg=colors.WHITE,
+                bg=colors.PANEL,
                 relief="flat",
                 padx=10,
                 pady=8,
@@ -1685,7 +2667,7 @@ class Window:
             if selected():
                 value = selected()[1].split("\n", 1)
                 self.dtext.tag_configure(
-                    "head", font=("Segoe UI", 11, "bold"), foreground=MINT
+                    "head", font=("Segoe UI", 11, "bold"), foreground=colors.MINT
                 )
                 self.dtext.insert("end", value[0] + "\n\n", "head")
                 self.dtext.insert("end", value[1] if len(value) > 1 else "")
@@ -1823,11 +2805,31 @@ class Window:
         load(dumps.folders())
 
     def settings(self):
+        theme_card = pack(Card(self.body, padx=27, pady=21), fill="x", pady=(0, 12))
+        pack(label(theme_card, "Тема оформления", 13, colors.WHITE, True), anchor="w")
+        self.theme_picker = pack(
+            ttk.Combobox(
+                theme_card,
+                state="readonly",
+                values=list(skin.MODES.values()),
+                width=23,
+                font=("Segoe UI", 11),
+            ),
+            anchor="w",
+            pady=(10, 8),
+        )
+        self.theme_picker.set(skin.MODES[self.theme_mode])
+        self.theme_picker.bind("<<ComboboxSelected>>", self.select_theme)
+        self.theme_info = pack(
+            label(theme_card, "", 10, colors.DIM, wraplength=460, justify="left"),
+            fill="x",
+        )
+        self.sync_theme()
         left, right = self.panels()
         left.master.pack_configure(expand=False, fill="x", pady=(0, 12))
-        f = pack(box(left, PANEL, padx=19, pady=16), fill="both", expand=True)
-        self.setting_rows = [f]
-        pack(label(f, "Управление записью", 13, WHITE, True), anchor="w")
+        f = pack(box(left, colors.PANEL, padx=19, pady=16), fill="both", expand=True)
+        self.setting_rows = [theme_card, f]
+        pack(label(f, "Управление записью", 13, colors.WHITE, True), anchor="w")
         self.autovar = tk.BooleanVar(value=auto())
 
         def change():
@@ -1844,11 +2846,11 @@ class Window:
                 command=change,
                 text=" Возобновлять запись при входе в Windows",
                 font=("Segoe UI", 11),
-                fg=MINT,
-                bg=PANEL,
-                activebackground=PANEL,
-                activeforeground=WHITE,
-                selectcolor=BG,
+                fg=colors.MINT,
+                bg=colors.PANEL,
+                activebackground=colors.PANEL,
+                activeforeground=colors.WHITE,
+                selectcolor=colors.BG,
             ),
             anchor="w",
             pady=8,
@@ -1858,22 +2860,22 @@ class Window:
                 f,
                 "Закрытие окна не завершает запись. Кнопка «Остановить» отключает и автозапуск. Если перенесёте программу, включите его заново.",
                 10,
-                DIM,
+                colors.DIM,
                 wraplength=635,
                 justify="left",
             ),
             fill="x",
         )
-        f = pack(box(right, PANEL, padx=19, pady=16), fill="both", expand=True)
+        f = pack(box(right, colors.PANEL, padx=19, pady=16), fill="both", expand=True)
         self.setting_rows.append(f)
-        pack(label(f, "Хранение на компьютере", 13, WHITE, True), anchor="w")
-        pack(label(f, str(root), 10, MINT), fill="x", pady=6)
+        pack(label(f, "Хранение на компьютере", 13, colors.WHITE, True), anchor="w")
+        pack(label(f, str(root), 10, colors.MINT), fill="x", pady=6)
         pack(
             label(
                 f,
                 "До 14 дней или около 1 ГиБ. При нехватке места запись приостанавливается. Внешние архивы открываются только для чтения. Журналы могут содержать имена приложений, пути и сообщения Windows. Не публикуйте их без проверки.",
                 10,
-                DIM,
+                colors.DIM,
                 wraplength=640,
                 justify="left",
             ),
@@ -1889,7 +2891,7 @@ class Window:
                 self.body,
                 "GPU через Windows WDDM и NVIDIA SMI при наличии. Программа не отправляет телеметрию и не записывает экран, ввод с клавиатуры или содержимое вкладок.",
                 10,
-                DIM,
+                colors.DIM,
                 wraplength=660,
                 justify="left",
             ),

@@ -1,0 +1,137 @@
+name: FreezeScope build and release
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      rehearsal:
+        description: Verify a temporary draft release on main, then remove it
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+          architecture: x64
+      - name: Check version and tag
+        id: check
+        env:
+          PUSH_BASE: ${{ github.event.before }}
+        run: python release.py check
+      - run: python -m unittest -v
+      - name: Build Windows application
+        shell: pwsh
+        run: .\build.ps1
+      - name: Verify ZIPs and generate checksums
+        run: python release.py package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: FreezeScope-packages
+          path: release-files/
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    needs: build
+    if: >-
+      github.repository == 'nikivle/freezescope' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.build.outputs.publish == 'true' && github.event.deleted == false) ||
+       (github.event_name == 'workflow_dispatch' && inputs.rehearsal && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: freezescope-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: FreezeScope-packages
+          path: files
+      - name: Stage, verify and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        working-directory: files
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$VERSION"
+          win="FreezeScope-$VERSION-win-x64.zip"
+          src="FreezeScope-$VERSION-source.zip"
+          assets=("$win" "$src" "freezescope_${VERSION}_all.deb" "freezescope-$VERSION-1-any.pkg.tar.xz" LICENSE SHA256SUMS.txt SHA256SUMS PLATFORMS.md CHANGELOG.md)
+          sha256sum -c SHA256SUMS
+          title="FreezeScope $VERSION · Windows x64, Debian, Ubuntu, CachyOS"
+          base="repos/$GH_REPO/releases"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            tag="check-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            title="Rehearsal $tag"
+          else
+            previous=$(gh api "$base/latest" --jq .tag_name)
+            if [[ "$previous" == "$tag" ]]; then
+              [[ "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" == "$GITHUB_SHA" ]]
+              echo "Already published $tag"
+              exit 0
+            fi
+            [[ "$(printf '%s\n' "$previous" "$tag" | sort -V | tail -1)" == "$tag" ]]
+            gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" | jq -e --arg ref "refs/tags/$tag" 'all(.[]; .ref != $ref)' >/dev/null
+          fi
+          id=$(gh api --paginate "$base?per_page=100" | jq -r --arg tag "$tag" '.[] | select(.draft and .tag_name==$tag) | .id')
+          staged=false
+          if [[ -n "$id" ]]; then
+            [[ "$GITHUB_EVENT_NAME" == push && "$id" =~ ^[0-9]+$ ]]
+            marker=$(gh api "$base/$id" --jq .name)
+            [[ "$marker" =~ ^FreezeScope\ stage\ $GITHUB_SHA\ ([a-f0-9]{64})$ ]]
+            expected="${BASH_REMATCH[1]}"
+            staged=true
+          else
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "$title" --notes-file notes.md
+            id=$(gh release view "$tag" --json databaseId --jq .databaseId)
+          fi
+          endpoint="$base/$id"
+          check_draft() {
+            gh api "$endpoint" | jq -e --arg t "$tag" --argjson staged "$staged" '.draft and .tag_name==$t and ($staged or .author.login=="github-actions[bot]")' >/dev/null
+          }
+          check_draft
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            trap 'check_draft && gh api --method DELETE "$endpoint"' EXIT
+          fi
+          if [[ "$staged" == false ]]; then
+            gh release upload "$tag" "${assets[@]}"
+          fi
+          mkdir verify
+          gh release download "$tag" --dir verify --pattern '*'
+          [[ $(find verify -type f | wc -l) == ${#assets[@]} ]]
+          for file in "${assets[@]}"; do
+            test -s "verify/$file"
+            if [[ "$staged" == false ]]; then cmp "$file" "verify/$file"; fi
+          done
+          if [[ "$staged" == true ]]; then
+            echo "$expected  verify/SHA256SUMS" | sha256sum -c -
+            unzip -tq "verify/$win"
+            unzip -tq "verify/$src"
+          fi
+          (cd verify && cmp SHA256SUMS SHA256SUMS.txt && sha256sum -c SHA256SUMS)
+          check_draft
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            gh api -X PATCH "$endpoint" -f target_commitish="$GITHUB_SHA" -f name="$title" -F draft=false -f make_latest=true --jq .html_url
+            gh api "$endpoint" | jq -e --argjson count "${#assets[@]}" '.draft == false and (.assets | length == $count)'
+            [[ "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" == "$GITHUB_SHA" ]]
+          fi
