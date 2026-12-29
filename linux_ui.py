@@ -215,6 +215,13 @@ class Window(Gtk.ApplicationWindow):
             self.native_dark if not index else index == 2,
         )
         css = ".brand {font-size:19px;font-weight:bold;} .live,.event {font-weight:bold;font-size:15px;} .event {padding:8px;background-color:alpha(@theme_selected_bg_color,0.18);} textview {font-size:15px;}"
+        # Keep foreground and background changes atomic even when the
+        # compositor pauses the frame clock of an obscured window.
+        css += """
+            button, button *, entry, tab, tab label, menubar, menuitem {
+                transition-duration: 0s;
+            }
+        """
         if index:
             bg, fg, card, line = (
                 ("#101521", "#eaf1ff", "#1b2435", "#42536e")
